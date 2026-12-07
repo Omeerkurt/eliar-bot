@@ -12,14 +12,32 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 import io
 
-# Color palette from the design spec
-DEEP_VOID = HexColor("#070A11")
-OBSIDIAN = HexColor("#0B0F19")
-TITANIUM = HexColor("#0F172A")
-NEON_ZUMURT = HexColor("#10B981")
-SIBERNETIK_CAMGOBEKI = HexColor("#06B6D4")
-ENDUSTRIYAL_AMBER = HexColor("#F59E0B")
-DURUS_KIRMIZISI = HexColor("#EF4444")
+# ReportLab Color palette
+RL_DEEP_VOID = HexColor("#070A11")
+RL_OBSIDIAN = HexColor("#0B0F19")
+RL_TITANIUM = HexColor("#0F172A")
+RL_NEON_ZUMURT = HexColor("#10B981")
+RL_SIBERNETIK_CAMGOBEKI = HexColor("#06B6D4")
+RL_ENDUSTRIYAL_AMBER = HexColor("#F59E0B")
+RL_DURUS_KIRMIZISI = HexColor("#EF4444")
+RL_HEADER_BG = HexColor("#1E293B")
+RL_ROW_BG_DARK = HexColor("#0F172A")
+RL_ROW_BG_ALT = HexColor("#131A25")
+RL_TEXT_MAIN = HexColor("#F1F5F9")
+RL_TEXT_MUTED = HexColor("#8B9DC3")
+
+# OpenPyXL Colors (Hex strings without # or with #)
+XLS_HEADER_FILL = PatternFill(start_color="1E293B", end_color="1E293B", fill_pattern='solid')
+XLS_DARK_ROW_FILL = PatternFill(start_color="0F172A", end_color="0F172A", fill_pattern='solid')
+XLS_ACCENT_GREEN_FILL = PatternFill(start_color="059669", end_color="059669", fill_pattern='solid')
+XLS_ACCENT_AMBER_FILL = PatternFill(start_color="D97706", end_color="D97706", fill_pattern='solid')
+XLS_ACCENT_RED_FILL = PatternFill(start_color="DC2626", end_color="DC2626", fill_pattern='solid')
+XLS_DEFAULT_FILL = PatternFill(start_color="64748B", end_color="64748B", fill_pattern='solid')
+
+# OpenPyXL Borders (Hex strings for color)
+THIN_BORDER = Border(bottom=Side(style='thin', color="334155"))
+MEDIUM_BORDER = Border(bottom=Side(style='medium', color="475569"))
+BOLD_BORDER = Border(bottom=Side(style='bold', color="64748B"))
 
 # Report styles
 STYLE_TITLE = ParagraphStyle(
@@ -37,7 +55,7 @@ STYLE_HEADER = ParagraphStyle(
     fontName='Helvetica-Bold',
     fontSize=10,
     leading=14,
-    textColor=HexColor("#8B9DC3"),
+    textColor=RL_TEXT_MUTED,
     alignment=TA_LEFT,
     spaceBefore=4,
     spaceAfter=2,
@@ -48,7 +66,7 @@ STYLE_CELL = ParagraphStyle(
     fontName='Helvetica',
     fontSize=8,
     leading=10,
-    textColor=HexColor("#F1F5F9"),
+    textColor=RL_TEXT_MAIN,
     alignment=TA_LEFT,
     spaceBefore=1,
     spaceAfter=1,
@@ -59,53 +77,10 @@ STYLE_CELL_BOLD = ParagraphStyle(
     fontName='Helvetica-Bold',
     fontSize=8,
     leading=10,
-    textColor=HexColor("#F1F5F9"),
+    textColor=RL_TEXT_MAIN,
     alignment=TA_LEFT,
     spaceBefore=1,
     spaceAfter=1,
-)
-
-# BORDER STYLES
-THIN_BORDER = Border(
-    bottom=Side(style='thin', color=HexColor("#334155")),
-)
-
-MEDIUM_BORDER = Border(
-    bottom=Side(style='medium', color=HexColor("#475569")),
-)
-
-BOLD_BORDER = Border(
-    bottom=Side(style='bold', color=HexColor("#64748B")),
-)
-
-LIGHT_HEADER_FILL = PatternFill(
-    start_color=HexColor("#1E293B"),
-    end_color=HexColor("#1E293B"),
-    fill_pattern='solid',
-)
-
-DARK_ROW_FILL = PatternFill(
-    start_color=HexColor("#0F172A"),
-    end_color=HexColor("#0F172A"),
-    fill_pattern='solid',
-)
-
-ACCENT_GREEN_FILL = PatternFill(
-    start_color=HexColor("#059669"),
-    end_color="#059669",
-    fill_pattern='solid',
-)
-
-ACCENT_AMBER_FILL = PatternFill(
-    start_color="#D97706",
-    end_color="#D97706",
-    fill_pattern='solid',
-)
-
-ACCENT_RED_FILL = PatternFill(
-    start_color="#DC2626",
-    end_color="#DC2626",
-    fill_pattern='solid',
 )
 
 
@@ -206,11 +181,11 @@ def export_to_excel(sales: List[Dict], filepath: str) -> str:
     header_row = 1
 
     # Style for headers
-    header_font = Font(name='Helvetica-Bold', color=HexColor("#F8FAFC"), size=9)
+    header_font = Font(name='Helvetica-Bold', color="F8FAFC", size=9)
     for col, header in enumerate(headers, 1):
         cell = ws.cell(row=header_row, column=col, value=header)
         cell.font = header_font
-        cell.fill = LIGHT_HEADER_FILL
+        cell.fill = XLS_HEADER_FILL
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         cell.border = THIN_BORDER
 
@@ -228,16 +203,16 @@ def export_to_excel(sales: List[Dict], filepath: str) -> str:
         # Status cell
         if tiklandi and oligendi:
             durum = "Kabul Edilmedi"
-            fill = ACCENT_RED_FILL
+            fill = XLS_ACCENT_RED_FILL
         elif tiklandi:
             durum = "Onaylandı"
-            fill = ACCENT_GREEN_FILL
+            fill = XLS_ACCENT_GREEN_FILL
         elif oligendi:
             durum = "Reddedildi"
-            fill = ACCENT_AMBER_FILL
+            fill = XLS_ACCENT_AMBER_FILL
         else:
             durum = "Beklemede"
-            fill = HexColor("#64748B")
+            fill = XLS_DEFAULT_FILL
 
         row_data = [musteri, ref_no, parca_kodu, parca_adi, adet, tarih, durum]
         for col, value in enumerate(row_data, 1):
@@ -252,17 +227,17 @@ def export_to_excel(sales: List[Dict], filepath: str) -> str:
     total_adet = sum(s.get("adet", 0) for s in sales)
 
     # Style the total row
-    total_cell = ws.cell(row=total_row, column=1, value=f"TOPLOM: {total_adet} adet")
-    total_cell.font = Font(name='Helvetica-Bold', color=HexColor("#F8FAFC"), size=10)
-    total_cell.fill = ACCENT_GREEN_FILL
+    total_cell = ws.cell(row=total_row, column=1, value=f"TOPLAM: {total_adet} adet")
+    total_cell.font = Font(name='Helvetica-Bold', color="F8FAFC", size=10)
+    total_cell.fill = XLS_ACCENT_GREEN_FILL
     total_cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
 
     # SPAN first 6 columns for the total row
     from openpyxl.utils import get_column_letter
     ws.merge_cells(start_row=total_row, start_column=1, end_row=total_row, end_column=6)
     total_cell_merge_end = ws.cell(row=total_row, column=6)
-    total_cell_merge_end.font = Font(name='Helvetica-Bold', color=HexColor("#F8FAFC"), size=10)
-    total_cell_merge_end.fill = ACCENT_GREEN_FILL
+    total_cell_merge_end.font = Font(name='Helvetica-Bold', color="F8FAFC", size=10)
+    total_cell_merge_end.fill = XLS_ACCENT_GREEN_FILL
 
     # Set column widths
     column_widths = [25, 18, 18, 40, 10, 18, 22]
@@ -296,7 +271,7 @@ def export_to_pdf(text: str, filepath: str) -> str:
     date_para = Paragraph(
         f"Rapor Tarihi: {now.strftime('%d.%m.%Y %H:%M')}<br/>"
         f"Gün: {get_turkish_weekday_name(now)}",
-        ParagraphStyle('DateInfo', fontName='Helvetica', fontSize=8, textColor=HexColor("#8B9DC3"), alignment=TA_CENTER)
+        ParagraphStyle('DateInfo', fontName='Helvetica', fontSize=8, textColor=RL_TEXT_MUTED, alignment=TA_CENTER)
     )
     elements.append(date_para)
     elements.append(Spacer(1, 6*mm))
@@ -326,14 +301,10 @@ def export_to_pdf(text: str, filepath: str) -> str:
 
     # Create table data
     table_data = []
-    # Add header-like first row from first substantial line
-    # Try to extract key info
     table_data.append(["Müşteri", "Ref No", "Parça Kodu", "Parça Adı", "Adet", "Tarih", "Durum"])
 
     # Parse data lines into table rows
     for line in data_lines:
-        # Simple parsing - try to split by common delimiters
-        # This is a fallback; real parsing would be smarter
         parts = line.split("|")
         if len(parts) >= 2:
             row = [p.strip() for p in parts[:7]]  # max 7 columns
@@ -341,10 +312,8 @@ def export_to_pdf(text: str, filepath: str) -> str:
                 row.append("")
             table_data.append(row)
         else:
-            # Try to add as a single line if it contains key info
             if any(k in line for k in ["Toplam", "son"]):
                 table_data.append([line.strip()])
-            # Skip very short or unparseable lines
 
     # Create the table
     col_widths = [80, 40, 45, 120, 30, 50, 60]
@@ -354,7 +323,7 @@ def export_to_pdf(text: str, filepath: str) -> str:
     table_style = TableStyle()
 
     # Header row style
-    table_style.add('BACKGROUND', (0, 0), (-1, 0), LIGHT_HEADER_FILL)
+    table_style.add('BACKGROUND', (0, 0), (-1, 0), RL_HEADER_BG)
     table_style.add('TEXTCOLOR', (0, 0), (-1, 0), HexColor("#F8FAFC"))
     table_style.add('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold')
     table_style.add('FONTSIZE', (0, 0), (-1, 0), 8)
@@ -363,15 +332,13 @@ def export_to_pdf(text: str, filepath: str) -> str:
     # Data rows - alternating colors
     for i in range(1, len(table_data)):
         if i % 2 == 0:
-            table_style.add('BACKGROUND', (0, i), (-1, i), DARK_ROW_FILL)
+            table_style.add('BACKGROUND', (0, i), (-1, i), RL_ROW_BG_DARK)
         else:
-            table_style.add('BACKGROUND', (0, i), (-1, i), HexColor("#131A25"))
+            table_style.add('BACKGROUND', (0, i), (-1, i), RL_ROW_BG_ALT)
 
         table_style.add('FONTNAME', (0, i), (-1, i), 'Helvetica')
         table_style.add('FONTSIZE', (0, i), (-1, i), 7)
-        table_style.add('TEXTCOLOR', (0, i), (-1, i), HexColor("#F1F5F9"))
-
-        # Left-align all cells
+        table_style.add('TEXTCOLOR', (0, i), (-1, i), RL_TEXT_MAIN)
         table_style.add('ALIGNMENT', (0, i), (-1, i), 'LEFT')
 
     # Grid
@@ -380,12 +347,10 @@ def export_to_pdf(text: str, filepath: str) -> str:
     # Bottom total row - SPAN first 6 columns
     if len(table_data) > 1:
         last_data_row = len(table_data) - 1
-        # Find the total/ad row
         last_row_data = table_data[last_data_row]
-        if len(last_row_data) >= 2 and ("TOPLOM" in str(last_row_data[0]) or "TOPLA" in str(last_row_data[0])):
-            # SPAN columns 1-6 (indices 0-5)
+        if len(last_row_data) >= 2 and ("TOPLAM" in str(last_row_data[0]) or "TOPLA" in str(last_row_data[0])):
             table_style.add('SPAN', (0, last_data_row), (5, last_data_row))
-            table_style.add('BACKGROUND', (0, last_data_row), (5, last_data_row), ACCENT_GREEN_FILL)
+            table_style.add('BACKGROUND', (0, last_data_row), (5, last_data_row), HexColor("#059669"))
             table_style.add('FONTNAME', (0, last_data_row), (-1, last_data_row), 'Helvetica-Bold')
             table_style.add('FONTSIZE', (0, last_data_row), (-1, last_data_row), 9)
             table_style.add('TEXTCOLOR', (0, last_data_row), (-1, last_data_row), HexColor("#F8FAFC"))
@@ -402,8 +367,6 @@ def export_to_pdf(text: str, filepath: str) -> str:
 
 def export_combined(sales: List[Dict], excel_path: str, pdf_path: str) -> Dict[str, str]:
     """Export to both Excel and PDF formats."""
-    from backend.services.report_service import export_to_excel, export_to_pdf, build_report_text
-
     excel_result = export_to_excel(sales, excel_path)
     pdf_text = build_report_text(sales)
     pdf_result = export_to_pdf(pdf_text, pdf_path)

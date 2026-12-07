@@ -26,15 +26,15 @@ RL_ROW_BG_ALT = HexColor("#131A25")
 RL_TEXT_MAIN = HexColor("#F1F5F9")
 RL_TEXT_MUTED = HexColor("#8B9DC3")
 
-# OpenPyXL Colors (Hex strings without # or with #)
-XLS_HEADER_FILL = PatternFill(start_color="1E293B", end_color="1E293B", fill_pattern='solid')
-XLS_DARK_ROW_FILL = PatternFill(start_color="0F172A", end_color="0F172A", fill_pattern='solid')
-XLS_ACCENT_GREEN_FILL = PatternFill(start_color="059669", end_color="059669", fill_pattern='solid')
-XLS_ACCENT_AMBER_FILL = PatternFill(start_color="D97706", end_color="D97706", fill_pattern='solid')
-XLS_ACCENT_RED_FILL = PatternFill(start_color="DC2626", end_color="DC2626", fill_pattern='solid')
-XLS_DEFAULT_FILL = PatternFill(start_color="64748B", end_color="64748B", fill_pattern='solid')
+# OpenPyXL Colors (Hex strings - NO fill_pattern parameter!)
+XLS_HEADER_FILL = PatternFill(start_color="1E293B", end_color="1E293B")
+XLS_DARK_ROW_FILL = PatternFill(start_color="0F172A", end_color="0F172A")
+XLS_ACCENT_GREEN_FILL = PatternFill(start_color="059669", end_color="059669")
+XLS_ACCENT_AMBER_FILL = PatternFill(start_color="D97706", end_color="D97706")
+XLS_ACCENT_RED_FILL = PatternFill(start_color="DC2626", end_color="DC2626")
+XLS_DEFAULT_FILL = PatternFill(start_color="64748B", end_color="64748B")
 
-# OpenPyXL Borders (Hex strings for color)
+# OpenPyXL Borders
 THIN_BORDER = Border(bottom=Side(style='thin', color="334155"))
 MEDIUM_BORDER = Border(bottom=Side(style='medium', color="475569"))
 BOLD_BORDER = Border(bottom=Side(style='bold', color="64748B"))
@@ -138,7 +138,6 @@ def build_sales_summary_text(sales: List[Dict]) -> str:
 
     # Recent entries
     lines.append("Son Satış Girdileri:")
-    # Sort by tarih descending, show last 10
     sorted_sales = sorted(sales, key=lambda x: x.get("tarih", ""), reverse=True)
     for s in sorted_sales[:10]:
         musteri = s.get("musteri_adi", "Bilinmiyor")
@@ -222,17 +221,15 @@ def export_to_excel(sales: List[Dict], filepath: str) -> str:
             cell.fill = fill
             cell.border = THIN_BORDER
 
-    # Add TOTAL row at the bottom (SPAN first 6 columns)
+    # Add TOTAL row at the bottom
     total_row = len(sales) + header_row + 1
     total_adet = sum(s.get("adet", 0) for s in sales)
 
-    # Style the total row
     total_cell = ws.cell(row=total_row, column=1, value=f"TOPLAM: {total_adet} adet")
     total_cell.font = Font(name='Helvetica-Bold', color="F8FAFC", size=10)
     total_cell.fill = XLS_ACCENT_GREEN_FILL
     total_cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
 
-    # SPAN first 6 columns for the total row
     from openpyxl.utils import get_column_letter
     ws.merge_cells(start_row=total_row, start_column=1, end_row=total_row, end_column=6)
     total_cell_merge_end = ws.cell(row=total_row, column=6)
@@ -250,7 +247,6 @@ def export_to_excel(sales: List[Dict], filepath: str) -> str:
 
 def export_to_pdf(text: str, filepath: str) -> str:
     """Export report text to PDF using ReportLab."""
-    # Create the PDF document
     doc = SimpleDocTemplate(
         filepath,
         pagesize=A4,
@@ -279,23 +275,18 @@ def export_to_pdf(text: str, filepath: str) -> str:
     # Parse the text and create table
     lines = text.split("\n")
 
-    # Filter relevant lines (skip separator lines, system info)
     data_lines = []
     for line in lines:
-        # Skip separator lines and system info
         if line.startswith("=") and len(line) >= 10:
             continue
         if "RAPORU OLUŞTURAN" in line or "RAPORU OLUŞTURAN SİSTEM" in line:
             continue
-        # Keep meaningful lines
         if any(keyword in line for keyword in ["Toplam", "Satış", "Parça", "müşteri", "Ref", "Adet", "son"]):
-            # Clean up the line
             cleaned = line.strip()
             if cleaned and not cleaned.startswith("="):
                 data_lines.append(cleaned)
 
     if not data_lines:
-        # No data, just return title
         doc.build(elements)
         return filepath
 
@@ -303,11 +294,10 @@ def export_to_pdf(text: str, filepath: str) -> str:
     table_data = []
     table_data.append(["Müşteri", "Ref No", "Parça Kodu", "Parça Adı", "Adet", "Tarih", "Durum"])
 
-    # Parse data lines into table rows
     for line in data_lines:
         parts = line.split("|")
         if len(parts) >= 2:
-            row = [p.strip() for p in parts[:7]]  # max 7 columns
+            row = [p.strip() for p in parts[:7]]
             while len(row) < 7:
                 row.append("")
             table_data.append(row)
@@ -315,21 +305,18 @@ def export_to_pdf(text: str, filepath: str) -> str:
             if any(k in line for k in ["Toplam", "son"]):
                 table_data.append([line.strip()])
 
-    # Create the table
     col_widths = [80, 40, 45, 120, 30, 50, 60]
     table = Table(table_data, colWidths=col_widths, repeatRows=1)
 
     # Table style
     table_style = TableStyle()
 
-    # Header row style
     table_style.add('BACKGROUND', (0, 0), (-1, 0), RL_HEADER_BG)
     table_style.add('TEXTCOLOR', (0, 0), (-1, 0), HexColor("#F8FAFC"))
     table_style.add('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold')
     table_style.add('FONTSIZE', (0, 0), (-1, 0), 8)
     table_style.add('ALIGNMENT', (0, 0), (-1, 0), 'LEFT')
 
-    # Data rows - alternating colors
     for i in range(1, len(table_data)):
         if i % 2 == 0:
             table_style.add('BACKGROUND', (0, i), (-1, i), RL_ROW_BG_DARK)
@@ -341,10 +328,8 @@ def export_to_pdf(text: str, filepath: str) -> str:
         table_style.add('TEXTCOLOR', (0, i), (-1, i), RL_TEXT_MAIN)
         table_style.add('ALIGNMENT', (0, i), (-1, i), 'LEFT')
 
-    # Grid
     table_style.add('GRID', (0, 0), (-1, -1), 0.5, HexColor("#334155"))
 
-    # Bottom total row - SPAN first 6 columns
     if len(table_data) > 1:
         last_data_row = len(table_data) - 1
         last_row_data = table_data[last_data_row]
@@ -357,10 +342,8 @@ def export_to_pdf(text: str, filepath: str) -> str:
             table_style.add('ALIGNMENT', (0, last_data_row), (5, last_data_row), 'LEFT')
 
     table.setStyle(table_style)
-
     elements.append(table)
 
-    # Build PDF
     doc.build(elements)
     return filepath
 

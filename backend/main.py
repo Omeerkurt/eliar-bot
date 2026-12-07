@@ -200,7 +200,7 @@ async def web_app_startup():
     app.router.add_get("/health", health)
 
     # Listen on $PORT or default to 8080
-    port = int(os.getenv("PORT", 8080))
+    port = int(os.getenv("PORT", 8080))  # FIXED: removed $ from PORT
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)

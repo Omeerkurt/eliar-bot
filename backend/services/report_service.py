@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-from openpyxl.utils import get_column_letter
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm, cm
 from reportlab.lib.colors import HexColor, black, white

@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ELIAR & ELİPS — AI Industrial Cyber-MES</title>
+    <meta name="theme-color" content="#030712">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                        display: ['Space Grotesk', 'sans-serif'],
+                    },
+                    colors: {
+                        void: '#030712',
+                        obsidian: '#0b0f19',
+                        titanium: '#0f172a',
+                        neon: '#10b981',
+                        cyber: '#06b6d4',
+                        amber: '#f59e0b',
+                        danger: '#ef4444',
+                    },
+                    boxShadow: {
+                        'neon': '0 0 25px rgba(16, 185, 129, 0.35)',
+                        'cyber': '0 0 25px rgba(6, 182, 212, 0.35)',
+                        'glass': '0 8px 32px 0 rgba(0, 0, 0, 0.37)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Font Awesome & Google Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            background-color: #030712;
+            color: #f8fafc;
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+        }
+
+        .cyber-grid {
+            background-image: linear-gradient(to right, rgba(16, 185, 129, 0.03) 1px, transparent 1px),
+                              linear-gradient(to bottom, rgba(16, 185, 129, 0.03) 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(51, 65, 85, 0.6);
+            border-radius: 1.25rem;
+        }
+
+        .glass-panel:hover {
+            border-color: rgba(16, 185, 129, 0.4);
+            box-shadow: 0 0 30px rgba(16, 185, 129, 0.1);
+        }
+
+        .glow-btn {
+            background: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+            color: #030712;
+            font-weight: 700;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.3);
+        }
+
+        .glow-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 0 30px rgba(16, 185, 129, 0.6);
+        }
+
+        .cyber-input {
+            background: #0b0f19;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            border-radius: 0.75rem;
+            transition: all 0.2s ease;
+        }
+
+        .cyber-input:focus {
+            outline: none;
+            border-color: #10b981;
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+        }
+
+        @keyframes scanline {
+            0% { transform: translateY(-100%); }
+            100% { transform: translateY(1000%); }
+        }
+
+        .scanline::after {
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.5), transparent);
+            animation: scanline 6s linear infinite;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body class="cyber-grid min-h-screen pb-20">
+
+    <!-- Top Navigation / Telemetry Bar -->
+    <header class="sticky top-0 z-50 glass-panel border-x-0 border-t-0 rounded-none px-4 py-3">
+        <div class="max-w-4xl mx-auto flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-neon to-cyber flex items-center justify-center shadow-neon">
+                    <i class="fa fa-industry text-void text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="font-display font-bold text-sm tracking-wider text-white">ELİAR &amp; ELİPS</h1>
+                    <p class="text-[10px] text-cyber font-mono uppercase tracking-widest">TEKSTİL OTOMASYON</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian border border-slate-700 text-xs font-mono">
+                    <span class="w-2 h-2 rounded-full bg-neon animate-ping"></span>
+                    <span class="text-neon">SİSTEM AKTİF</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-4xl mx-auto px-4 mt-6 space-y-6">
+
+        <!-- AI Core Status Banner -->
+        <div class="glass-panel p-5 relative overflow-hidden scanline">
+            <div class="absolute -right-10 -bottom-10 w-40 h-40 bg-neon/10 rounded-full blur-3xl pointer-events-none"></div>
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
+                <div>
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neon/10 border border-neon/30 text-neon text-xs font-mono mb-2">
+                        <i class="fa fa-warehouse text-[10px]"></i> ELİAR &amp; ELİPS DEPO YÖNETİMİ AKTİF
+                    </div>
+                    <h2 class="font-display text-2xl font-bold tracking-tight text-white">Saha Santrali &amp; Depo Yönetimi</h2>
+                    <p class="text-slate-400 text-sm mt-1">Parça, kategori ve tesis operasyonları anlık olarak Telegram botuyla senkronize edilir.</p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="glass-panel px-4 py-3 rounded-xl text-center">
+                        <div class="text-[10px] uppercase font-mono text-slate-400">Toplam Parça</div>
+                        <div id="stat-total" class="font-mono text-2xl font-bold text-neon">0</div>
+                    </div>
+                    <div class="glass-panel px-4 py-3 rounded-xl text-center">
+                        <div class="text-[10px] uppercase font-mono text-slate-400">Kritik Stok</div>
+                        <div id="stat-critical" class="font-mono text-2xl font-bold text-amber">0</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls & Categories Bar -->
+        <div class="glass-panel p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+            <!-- Category Filter Chips -->
+            <div class="flex items-center gap-2 overflow-x-auto w-full md:w-auto pb-2 md:pb-0" id="category-filters">
+                <button onclick="filterCategory('Tümü')" class="cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-neon text-void transition-all">TÜMÜ</button>
+                <button onclick="filterCategory('Elektronik')" class="cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-obsidian border border-slate-700 text-slate-300 hover:border-cyber transition-all">ELEKTRONİK</button>
+                <button onclick="filterCategory('Mekatronik')" class="cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-obsidian border border-slate-700 text-slate-300 hover:border-cyber transition-all">MEKATRONİK</button>
+                <button onclick="filterCategory('Kontrolör')" class="cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-obsidian border border-slate-700 text-slate-300 hover:border-cyber transition-all">KONTROLÖR</button>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex items-center gap-3 w-full md:w-auto justify-end">
+                <button onclick="openModal()" class="glow-btn px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center gap-2 w-full md:w-auto justify-center">
+                    <i class="fa fa-plus-circle"></i> Yeni Parça Ekle
+                </button>
+            </div>
+        </div>
+
+        <!-- Stock Table Panel -->
+        <div class="glass-panel overflow-hidden">
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+                <h3 class="font-display font-bold text-sm uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                    <i class="fa fa-boxes text-neon"></i> Envanter &amp; Parça Listesi
+                </h3>
+                <div class="relative w-48 sm:w-64">
+                    <i class="fa fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+                    <input type="text" id="search-input" oninput="handleSearch(this.value)" placeholder="Parça ara..." class="cyber-input w-full pl-9 pr-3 py-1.5 text-xs font-mono">
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead>
+                        <tr class="bg-obsidian/60 text-slate-400 font-mono text-[11px] uppercase tracking-wider border-b border-slate-800">
+                            <th class="p-4">Parça Kodu</th>
+                            <th class="p-4">Parça Adı</th>
+                            <th class="p-4">Kategori</th>
+                            <th class="p-4">Adet</th>
+                            <th class="p-4">Konum / Tesis</th>
+                            <th class="p-4 text-right">İşlemler</th>
+                        </tr>
+                    </thead>
+                    <tbody id="stock-tbody" class="divide-y divide-slate-800/60 font-sans">
+                        <!-- JS ile dolacak -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Add/Edit Stock Modal -->
+    <div id="stock-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-md p-6 relative border border-slate-700 shadow-2xl">
+            <div class="flex items-center justify-between mb-6">
+                <h3 id="modal-title" class="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <i class="fa fa-box-open text-neon"></i> Yeni Parça Tanımla
+                </h3>
+                <button onclick="closeModal()" class="text-slate-400 hover:text-white transition-colors">
+                    <i class="fa fa-times text-lg"></i>
+                </button>
+            </div>
+
+            <form id="stock-form" onsubmit="event.preventDefault(); saveStock();" class="space-y-4">
+                <input type="hidden" id="edit-mode" value="false">
+                <div>
+                    <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Parça Kodu *</label>
+                    <input type="text" id="parca-kodu" required class="cyber-input w-full p-3 font-mono text-sm" placeholder="Örn: 41835ND">
+                </div>
+                <div>
+                    <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Parça Adı *</label>
+                    <input type="text" id="parca-adi" required class="cyber-input w-full p-3 text-sm" placeholder="Örn: Apexco Salmastra">
+                </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Kategori *</label>
+                        <select id="parca-kategori" class="cyber-input w-full p-3 text-sm">
+                            <option value="Elektronik">Elektronik</option>
+                            <option value="Mekatronik">Mekatronik</option>
+                            <option value="Kontrolör">Kontrolör</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Adet *</label>
+                        <input type="number" id="parca-adet" required min="0" value="1" class="cyber-input w-full p-3 font-mono text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Konum</label>
+                        <input type="text" id="parca-konum" value="Depo A" class="cyber-input w-full p-3 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-mono uppercase text-slate-400 mb-1.5">Tesis / Müşteri *</label>
+                        <input type="text" id="parca-tesis" required placeholder="Örn: Ömer" class="cyber-input w-full p-3 text-sm">
+                    </div>
+                </div>
+
+                <div class="pt-4 flex items-center gap-3">
+                    <button type="button" onclick="closeModal()" class="flex-1 px-4 py-3 rounded-xl border border-slate-700 text-slate-300 text-xs font-bold uppercase tracking-wider hover:bg-slate-800 transition-all">İptal</button>
+                    <button type="submit" class="flex-1 glow-btn py-3 rounded-xl text-xs uppercase tracking-wider">Kaydet ve Botu Bilgilendir</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="fixed bottom-6 right-6 z-50 transform translate-y-20 opacity-0 transition-all duration-300">
+        <div class="glass-panel px-5 py-4 flex items-center gap-3 border border-neon/40 shadow-neon">
+            <i id="toast-icon" class="fa fa-check-circle text-neon text-lg"></i>
+            <div>
+                <div id="toast-title" class="text-xs font-mono font-bold text-white">Bot Bildirimi Gönderildi</div>
+                <div id="toast-msg" class="text-xs text-slate-300">İşlem başarıyla gerçekleştirildi.</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // State
+        let stocks = [
+            { parca_kodu: "41835", parca_adi: "Apexco Salmastra", kategori: "Mekatronik", adet: 15, konum: "Depo A", tesis: "Ömer" },
+            { parca_kodu: "42912", parca_adi: "Titan Prime Gear", kategori: "Kontrolör", adet: 3, konum: "Depo B", tesis: "Kamil" },
+            { parca_kodu: "43567", parca_adi: "LaserCut Bearing", kategori: "Elektronik", adet: 47, konum: "Depo A", tesis: "Ömer" },
+            { parca_kodu: "44100", parca_adi: "Eliar PLC Controller", kategori: "Kontrolör", adet: 2, konum: "Pan", tesis: "Kamil" }
+        ];
+        let currentCategory = 'Tümü';
+        let searchQuery = '';
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            renderTable();
+            updateStats();
+        });
+
+        // Filter Category
+        function filterCategory(cat) {
+            currentCategory = cat;
+            document.querySelectorAll('.cat-btn').forEach(btn => {
+                if(btn.textContent.trim().toUpperCase() === cat.toUpperCase()) {
+                    btn.className = 'cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-neon text-void transition-all';
+                } else {
+                    btn.className = 'cat-btn px-4 py-2 rounded-xl text-xs font-semibold font-mono bg-obsidian border border-slate-700 text-slate-300 hover:border-cyber transition-all';
+                }
+            });
+            renderTable();
+        }
+
+        // Search
+        function handleSearch(val) {
+            searchQuery = val.toLowerCase();
+            renderTable();
+        }
+
+        // Render Table
+        function renderTable() {
+            const tbody = document.getElementById('stock-tbody');
+            let filtered = stocks.filter(s => {
+                const matchCat = currentCategory === 'Tümü' || s.kategori === currentCategory;
+                const matchSearch = s.parca_kodu.toLowerCase().includes(searchQuery) ||
+                                    s.parca_adi.toLowerCase().includes(searchQuery) ||
+                                    s.tesis.toLowerCase().includes(searchQuery);
+                return matchCat && matchSearch;
+            });
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="p-8 text-center text-slate-500 font-mono text-xs">Eşleşen parça bulunamadı.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(s => {
+                const badgeColor = s.adet <= 3 ? 'bg-danger/20 text-danger border-danger/40' : s.adet <= 10 ? 'bg-amber/20 text-amber border-amber/40' : 'bg-neon/20 text-neon border-neon/40';
+                return `
+                    <tr class="hover:bg-slate-800/40 transition-colors">
+                        <td class="p-4 font-mono text-xs text-cyber font-bold">${s.parca_kodu}</td>
+                        <td class="p-4 font-medium text-white">${s.parca_adi}</td>
+                        <td class="p-4"><span class="px-2.5 py-1 rounded-md text-[10px] font-mono bg-obsidian border border-slate-700 text-slate-300">${s.kategori}</span></td>
+                        <td class="p-4 font-mono"><span class="px-2.5 py-1 rounded-md border text-xs font-bold ${badgeColor}">${s.adet} adet</span></td>
+                        <td class="p-4 text-xs text-slate-400">${s.konum} <span class="text-slate-600">/</span> <strong class="text-slate-200">${s.tesis}</strong></td>
+                        <td class="p-4 text-right space-x-1">
+                            <button onclick="adjustStock('${s.parca_kodu}', -1)" class="w-8 h-8 rounded-lg bg-obsidian border border-slate-700 text-slate-300 hover:border-danger hover:text-danger transition-all"><i class="fa fa-minus text-xs"></i></button>
+                            <button onclick="adjustStock('${s.parca_kodu}', 1)" class="w-8 h-8 rounded-lg bg-obsidian border border-slate-700 text-slate-300 hover:border-neon hover:text-neon transition-all"><i class="fa fa-plus text-xs"></i></button>
+                            <button onclick="openEditModal('${s.parca_kodu}')" class="w-8 h-8 rounded-lg bg-obsidian border border-slate-700 text-slate-300 hover:border-cyber hover:text-cyber transition-all"><i class="fa fa-pen text-xs"></i></button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // Stats
+        function updateStats() {
+            document.getElementById('stat-total').textContent = stocks.reduce((acc, s) => acc + s.adet, 0);
+            document.getElementById('stat-critical').textContent = stocks.filter(s => s.adet <= 3).length;
+        }
+
+        // Adjust stock (+ / -) with bot notification simulation
+        function adjustStock(code, delta) {
+            const item = stocks.find(s => s.parca_kodu === code);
+            if (!item) return;
+
+            item.adet = Math.max(0, item.adet + delta);
+            renderTable();
+            updateStats();
+
+            triggerBotNotification(`Stok Güncellendi: ${item.parca_kodu} (${delta > 0 ? '+' + delta : delta})`, `Düzenleyen: Ömer | Tesis: ${item.tesis} | Kalan: ${item.adet} adet`);
+        }
+
+        // Modal Controls
+        function openModal() {
+            document.getElementById('edit-mode').value = 'false';
+            document.getElementById('modal-title').innerHTML = '<i class="fa fa-box-open text-neon"></i> Yeni Parça Tanımla';
+            document.getElementById('stock-form').reset();
+            document.getElementById('parca-kodu').readOnly = false;
+            document.getElementById('stock-modal').classList.remove('hidden');
+            document.getElementById('stock-modal').classList.add('flex');
+        }
+
+        function openEditModal(code) {
+            const item = stocks.find(s => s.parca_kodu === code);
+            if (!item) return;
+
+            document.getElementById('edit-mode').value = 'true';
+            document.getElementById('modal-title').innerHTML = '<i class="fa fa-pen text-cyber"></i> Parça Bilgilerini Düzenle';
+            document.getElementById('parca-kodu').value = item.parca_kodu;
+            document.getElementById('parca-kodu').readOnly = true;
+            document.getElementById('parca-adi').value = item.parca_adi;
+            document.getElementById('parca-kategori').value = item.kategori;
+            document.getElementById('parca-adet').value = item.adet;
+            document.getElementById('parca-konum').value = item.konum;
+            document.getElementById('parca-tesis').value = item.tesis;
+
+            document.getElementById('stock-modal').classList.remove('hidden');
+            document.getElementById('stock-modal').classList.add('flex');
+        }
+
+        function closeModal() {
+            document.getElementById('stock-modal').classList.remove('hidden');
+            document.getElementById('stock-modal').classList.add('hidden', 'flex');
+            document.getElementById('stock-modal').classList.remove('flex');
+        }
+
+        // Save Stock
+        function saveStock() {
+            const isEdit = document.getElementById('edit-mode').value === 'true';
+            const kodu = document.getElementById('parca-kodu').value.trim();
+            const adi = document.getElementById('parca-adi').value.trim();
+            const kategori = document.getElementById('parca-kategori').value;
+            const adet = parseInt(document.getElementById('parca-adet').value);
+            const konum = document.getElementById('parca-konum').value.trim();
+            const tesis = document.getElementById('parca-tesis').value.trim();
+
+            if (isEdit) {
+                const item = stocks.find(s => s.parca_kodu === kodu);
+                if (item) {
+                    item.parca_adi = adi;
+                    item.kategori = kategori;
+                    item.adet = adet;
+                    item.konum = konum;
+                    item.tesis = tesis;
+                }
+                triggerBotNotification('Parça Düzenlendi', `Parça: ${kodu} - ${adi} | Tesis: ${tesis} | Adet: ${adet}`);
+            } else {
+                if (stocks.some(s => s.parca_kodu === kodu)) {
+                    alert('Bu parça kodu zaten mevcut!');
+                    return;
+                }
+                stocks.unshift({ parca_kodu: kodu, parca_adi: adi, kategori, adet, konum, tesis });
+                triggerBotNotification('Yeni Parça Eklendi', `Parça: ${kodu} (${kategori}) | Tesis: ${tesis} | Adet: ${adet}`);
+            }
+
+            closeModal();
+            renderTable();
+            updateStats();
+        }
+
+        // Toast & Bot Notification simulation
+        function triggerBotNotification(title, msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-title').textContent = '🤖 Telegram Bot: ' + title;
+            document.getElementById('toast-msg').textContent = msg + ' (Kamil ve Ömer bilgilendirildi)';
+
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 4000);
+        }
+    </script>
+</body>
+</html>

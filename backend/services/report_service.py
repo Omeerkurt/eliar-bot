@@ -37,7 +37,7 @@ XLS_DEFAULT_FILL = PatternFill(start_color="64748B", end_color="64748B")
 # OpenPyXL Borders (Hex strings for color)
 THIN_BORDER = Border(bottom=Side(style='thin', color="334155"))
 MEDIUM_BORDER = Border(bottom=Side(style='medium', color="475569"))
-BOLD_BORDER = Border(bottom=Side(style='bold', color="64748B"))
+BOLD_BORDER = Border(bottom=Side(style='thick', color="64748B"))
 
 # Report styles
 STYLE_TITLE = ParagraphStyle(

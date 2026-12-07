@@ -231,7 +231,7 @@ async def handle_approval_omer(message: aiogram_types.Message, approval: str):
         return
 
     # Update sales status
-    field, value, emoji = approval_map.get(approval, ("", "", "?"
+    field, value, emoji = approval_map.get(approval, ("", "", "?"))
 
     if field and ref_no:
         success = update_sales_status(ref_no, field, value.lower() == "tiklandi")

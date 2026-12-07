@@ -200,7 +200,7 @@ async def export_stock_excel(message: aiogram_types.Message):
 
 async def export_stock_pdf(message: aiogram_types.Message):
     """Export stock data to PDF."""
-    from backend.services.report_service export_to_pdf
+    from backend.services.report_service import export_to_pdf
 
     stocks = get_stocks()
 

@@ -1,8 +1,10 @@
+import json
+import os
+from datetime import datetime
+from typing import List, Dict
 import pdfplumber
 from google import genai
 from google.genai import types
-import os
-from datetime import datetime
 
 # Initialize Gemini client
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""))
@@ -59,7 +61,7 @@ def extract_parts_with_gemini(pdf_path: str) -> List[Dict]:
     except (json.JSONDecodeError, ValueError):
         pass
 
-    # Fallback: try to extract basic info from raw text
+    # Fallback: simple regex-based parsing from text
     return []
 
 

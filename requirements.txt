@@ -1,9 +1,7 @@
 aiogram==3.15.0
 aiohttp
-pdfplumber
-pypdf
 openpyxl
 reportlab
+pdfplumber
+pypdf
 google-genai
-apscheduler
-python-dotenv

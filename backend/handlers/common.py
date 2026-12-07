@@ -27,7 +27,7 @@ from backend.database import (
 )
 from backend.services.ocr_service import extract_parts_full, detect_catalog_structure
 from backend.services.report_service import build_report_text, export_combined
-from backend.services.scheduler import is_time_for_weekly_report, is_time_for_monthly_report
+from backend.services.scheduler import check_and_send_weekly_report, check_and_send_monthly_report
 
 
 # ── KEYBOARD DEFINITIONS ──────────────────────────────────────────────────

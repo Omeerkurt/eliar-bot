@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Package,
   Plus,
@@ -13,6 +13,7 @@ import {
   ArrowUpDown,
   AlertTriangle,
   MoreVertical,
+  X,
 } from 'lucide-react';
 import { Modal } from './Modal.tsx';
 import { EmptyState } from './EmptyState.tsx';
@@ -40,6 +41,8 @@ interface StockTabProps {
   loading: boolean;
   onRefresh: () => Promise<void>;
   onToast: (type: 'success' | 'error' | 'warning', text: string) => void;
+  autoOpenAdd?: boolean;
+  onAutoOpenHandled?: () => void;
 }
 
 type FilterCategory = 'Tümü' | StockCategory | 'Stokta Bulunmayan';
@@ -72,7 +75,14 @@ const MOVEMENT_LABELS: Record<StockMovement['type'], string> = {
   ARCHIVE: 'Arşivlendi',
 };
 
-export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps) {
+export function StockTab({
+  stocks,
+  loading,
+  onRefresh,
+  onToast,
+  autoOpenAdd,
+  onAutoOpenHandled,
+}: StockTabProps) {
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('Tümü');
   const [search, setSearch] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('updated');
@@ -114,10 +124,15 @@ export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps)
   // Katalogda Ara Modal
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogCategory, setCatalogCategory] = useState<'Tümü' | StockCategory>('Tümü');
   const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const [catalogTotal, setCatalogTotal] = useState<number | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogAnimKey, setCatalogAnimKey] = useState(0);
   const [catalogLocation, setCatalogLocation] = useState('A-01');
   const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null);
+  const catalogReqSeqRef = useRef(0);
 
   // Toplu İçe Aktarma Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -176,6 +191,14 @@ export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps)
     setFormError('');
     setFormOpen(true);
   };
+
+  useEffect(() => {
+    if (autoOpenAdd) {
+      openCreateModal();
+      onAutoOpenHandled?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenAdd]);
 
   const openEditModal = (item: StockItem) => {
     setEditingStock(item);
@@ -327,16 +350,46 @@ export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps)
   };
 
   const runCatalogSearch = async (query: string) => {
+    const reqId = ++catalogReqSeqRef.current;
     setCatalogLoading(true);
+    setCatalogError('');
     try {
       const res = await api.searchCatalog(query);
+      if (reqId !== catalogReqSeqRef.current) return;
       setCatalogItems(res.items);
+      if (typeof res.total === 'number') setCatalogTotal(res.total);
+      setCatalogAnimKey((k) => k + 1);
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Katalog sorgulanamadı.');
+      if (reqId !== catalogReqSeqRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Katalog sorgulanamadı.';
+      setCatalogError(msg);
+      onToast('error', msg);
     } finally {
-      setCatalogLoading(false);
+      if (reqId === catalogReqSeqRef.current) setCatalogLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!catalogOpen) return;
+    const timer = window.setTimeout(() => {
+      void runCatalogSearch(catalogQuery);
+    }, catalogQuery.trim() ? 180 : 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogOpen, catalogQuery]);
+
+  const filteredCatalogItems = useMemo(() => {
+    if (catalogCategory === 'Tümü') return catalogItems;
+    return catalogItems.filter((item) => item.category === catalogCategory);
+  }, [catalogItems, catalogCategory]);
+
+  const stockByCodeMap = useMemo(() => {
+    const map = new Map<string, StockItem>();
+    for (const s of stocks) {
+      if (s.code) map.set(s.code.trim().toUpperCase(), s);
+    }
+    return map;
+  }, [stocks]);
 
   const handleAddCatalogItem = async (cat: CatalogItem) => {
     if (!catalogLocation.trim()) {
@@ -1062,38 +1115,61 @@ export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps)
         open={catalogOpen}
         onClose={() => setCatalogOpen(false)}
         title="Katalogda Ara"
-        subtitle="Katalogdaki parçaları arayın ve tek tıkla stoka ekleyin"
+        subtitle="Yazdığınız anda canlı taranır; tek tıkla stoka ekleyin"
         maxWidthClass="max-w-2xl"
         footer={
-          <button
-            type="button"
-            onClick={() => setCatalogOpen(false)}
-            className="px-4 py-2.5 min-h-[44px] rounded-xl panel-subtle text-slate-700 dark:text-slate-200 text-sm font-medium"
-          >
-            Kapat
-          </button>
+          <div className="flex items-center justify-between w-full gap-3">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {catalogLoading
+                ? 'Taranıyor...'
+                : `${filteredCatalogItems.length} sonuç${catalogTotal !== null ? ` / ${catalogTotal} kayıt` : ''}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCatalogOpen(false)}
+              className="px-4 py-2.5 min-h-[44px] rounded-xl panel-subtle text-slate-700 dark:text-slate-200 text-sm font-medium"
+            >
+              Kapat
+            </button>
+          </div>
         }
       >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="sm:col-span-2 flex gap-2">
+        <div className="space-y-3">
+          {/* Arama çubuğu + kayan tarama çizgisi */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="sm:col-span-2 relative overflow-hidden rounded-xl">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
+                autoFocus
                 value={catalogQuery}
                 onChange={(e) => setCatalogQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void runCatalogSearch(catalogQuery);
                 }}
-                placeholder="Kod veya parça adı ara"
-                className="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl field-input text-sm"
+                placeholder="Kod, parça adı veya özellik yazın (örn: 91661, pompa)"
+                className="w-full pl-10 pr-10 py-2.5 min-h-[44px] rounded-xl field-input text-sm"
               />
-              <button
-                type="button"
-                onClick={() => void runCatalogSearch(catalogQuery)}
-                className="px-4 py-2.5 min-h-[44px] rounded-xl brand-btn text-xs font-semibold shrink-0"
+              {catalogQuery && (
+                <button
+                  type="button"
+                  aria-label="Aramayı temizle"
+                  onClick={() => {
+                    setCatalogQuery('');
+                    triggerHaptic('light');
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/50 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <div
+                className={`pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] overflow-hidden transition-opacity duration-200 ${
+                  catalogLoading ? 'opacity-100' : 'opacity-0'
+                }`}
               >
-                Ara
-              </button>
+                <div className="h-full w-2/5 bg-gradient-to-r from-transparent via-[#0057B8] dark:via-[#2B8CFF] to-transparent animate-scan-slide" />
+              </div>
             </div>
             <div>
               <input
@@ -1106,47 +1182,133 @@ export function StockTab({ stocks, loading, onRefresh, onToast }: StockTabProps)
             </div>
           </div>
 
-          {catalogLoading ? (
-            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Katalog taranıyor...
+          {/* Kategori geçiş çubuğu */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl panel-subtle">
+            {(['Tümü', ...STOCK_CATEGORIES] as const).map((cat) => {
+              const active = catalogCategory === cat;
+              const shortLabel =
+                cat === 'Kontrolörler'
+                  ? 'Kontrol'
+                  : cat === 'Mekatronik'
+                    ? 'Mekatr.'
+                    : cat === 'Elektronik'
+                      ? 'Elektr.'
+                      : cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setCatalogCategory(cat);
+                    setCatalogAnimKey((k) => k + 1);
+                    triggerHaptic('select');
+                  }}
+                  className={`py-1.5 px-1 rounded-lg text-[11px] font-semibold transition-all duration-200 truncate ${
+                    active
+                      ? 'bg-white dark:bg-[#0D1526] text-[#0057B8] dark:text-[#2B8CFF] shadow-sm border border-slate-200/80 dark:border-[#1E2D45]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <span className="sm:hidden">{shortLabel}</span>
+                  <span className="hidden sm:inline">{cat}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {catalogError ? (
+            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+              <span>{catalogError}</span>
+              <button
+                type="button"
+                onClick={() => void runCatalogSearch(catalogQuery)}
+                className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold shrink-0"
+              >
+                Tekrar Dene
+              </button>
             </div>
-          ) : catalogItems.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-[#1E2D45] rounded-xl px-4 space-y-2">
+          ) : catalogLoading && filteredCatalogItems.length === 0 ? (
+            <div className="space-y-2 py-2">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-[#1E2D45] bg-slate-50/70 dark:bg-[#0D1526]/70 overflow-hidden relative"
+                >
+                  <div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-800 mb-2" />
+                  <div className="h-4 w-3/4 rounded bg-slate-200 dark:bg-slate-800 mb-1.5" />
+                  <div className="h-2.5 w-1/2 rounded bg-slate-200/80 dark:bg-slate-800/80" />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/40 dark:via-blue-400/10 to-transparent animate-scan-slide" />
+                </div>
+              ))}
+            </div>
+          ) : catalogTotal === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-[#1E2D45] rounded-xl px-4 space-y-2 animate-catalog-slide-in">
+              <p className="text-slate-800 dark:text-slate-200 font-semibold">
+                Katalog tablosu henüz boş
+              </p>
+              <p>Veritabanına Eliar katalog ürünleri aktarıldığında burada anında aranabilir.</p>
+            </div>
+          ) : filteredCatalogItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-[#1E2D45] rounded-xl px-4 space-y-2 animate-catalog-slide-in">
               <p className="text-slate-800 dark:text-slate-200 font-semibold">
                 Eşleşen katalog kaydı bulunamadı
               </p>
-              <p>Farklı bir ürün kodu veya parça adı ile yeniden arama yapabilirsiniz.</p>
+              <p>Farklı bir ürün kodu, parça adı veya kategori ile arama yapabilirsiniz.</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-[#1E2D45] border border-slate-200 dark:border-[#1E2D45] rounded-xl overflow-hidden max-h-96 overflow-y-auto">
-              {catalogItems.map((cat) => (
-                <div
-                  key={cat.id}
-                  className="p-3.5 bg-white dark:bg-[#0D1526] flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-mono tracking-wider font-semibold text-[#0057B8] dark:text-[#2B8CFF]">
-                      {cat.code}
-                    </p>
-                    <p className="text-sm text-slate-900 dark:text-slate-100 font-medium truncate">
-                      {cat.name}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                      {cat.category}
-                      {cat.pageRef ? ` · Sf. ${cat.pageRef}` : ''}
-                      {cat.schemaRef ? ` · Şema: ${cat.schemaRef}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={catalogBusyId === cat.id}
-                    onClick={() => void handleAddCatalogItem(cat)}
-                    className="px-3.5 py-2 min-h-[40px] rounded-xl brand-surface text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50"
+            <div
+              key={`${catalogAnimKey}-${catalogCategory}`}
+              className={`divide-y divide-slate-200 dark:divide-[#1E2D45] border border-slate-200 dark:border-[#1E2D45] rounded-xl overflow-hidden max-h-[380px] overflow-y-auto transition-opacity duration-150 ${
+                catalogLoading ? 'opacity-65' : 'opacity-100'
+              }`}
+            >
+              {filteredCatalogItems.map((cat, idx) => {
+                const existing = stockByCodeMap.get(cat.code.trim().toUpperCase());
+                return (
+                  <div
+                    key={cat.id}
+                    style={{ animationDelay: `${Math.min(idx * 28, 280)}ms` }}
+                    className="animate-catalog-slide-in p-3 bg-white dark:bg-[#0D1526] hover:bg-slate-50 dark:hover:bg-[#121D33] transition-colors flex items-center justify-between gap-3"
                   >
-                    {catalogBusyId === cat.id ? 'Ekleniyor...' : 'Stoka Ekle'}
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-mono tracking-wider font-semibold text-[#0057B8] dark:text-[#2B8CFF]">
+                          {cat.code}
+                        </p>
+                        {existing && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            Stokta: {existing.quantity} {existing.unit}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-900 dark:text-slate-100 font-medium truncate">
+                        {cat.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        {cat.category}
+                        {cat.pageRef ? ` · Sf. ${cat.pageRef}` : ''}
+                        {cat.schemaRef ? ` · Şema: ${cat.schemaRef}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={catalogBusyId === cat.id || Boolean(existing)}
+                      onClick={() => void handleAddCatalogItem(cat)}
+                      className={`px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-95 disabled:opacity-60 ${
+                        existing
+                          ? 'panel-subtle text-slate-500 dark:text-slate-400'
+                          : 'brand-surface hover:bg-[#0057B8] hover:text-white dark:hover:bg-[#2B8CFF]'
+                      }`}
+                    >
+                      {existing
+                        ? 'Stokta Var'
+                        : catalogBusyId === cat.id
+                          ? 'Ekleniyor...'
+                          : 'Stoka Ekle'}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

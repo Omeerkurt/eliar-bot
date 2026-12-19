@@ -23,8 +23,10 @@ import { ReportsTab } from './components/ReportsTab.tsx';
 import { api } from './lib/api.ts';
 import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
 import {
+  getInitialViewFromUrl,
   getTelegramInitData,
   initTelegramMiniApp,
+  isInsideTelegramWebApp,
   syncTelegramTheme,
   triggerHaptic,
 } from './lib/telegram.ts';
@@ -53,7 +55,14 @@ function getInitialTheme(): 'light' | 'dark' {
 }
 
 function DepotWorkspace() {
-  const [activeTab, setActiveTab] = useState<TabKey>('stock');
+  const initialView = getInitialViewFromUrl();
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    if (initialView === 'quotes') return 'quotes';
+    if (initialView === 'archive') return 'archive';
+    if (initialView === 'reports') return 'reports';
+    return 'stock';
+  });
+  const [autoOpenStockAdd, setAutoOpenStockAdd] = useState(initialView === 'stock-add');
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [apiOnline, setApiOnline] = useState(true);
   const [authChecking, setAuthChecking] = useState(true);
@@ -145,9 +154,19 @@ function DepotWorkspace() {
   }, [refreshAllData]);
 
   useEffect(() => {
-    if (getTelegramInitData()) {
-      void checkSession();
-      return;
+    if (isInsideTelegramWebApp()) {
+      let timerId: number | undefined;
+      if (getTelegramInitData()) {
+        void checkSession();
+      } else {
+        // Telegram Android soğuk açılışta initData'yı birkaç yüz ms geç verebilir
+        timerId = window.setTimeout(() => {
+          void checkSession();
+        }, 350);
+      }
+      return () => {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+      };
     }
     const unsub = onAuthStateChanged(auth, () => {
       void checkSession();
@@ -177,7 +196,8 @@ function DepotWorkspace() {
   }
 
   if (!user) {
-    const insideTelegram = Boolean(getTelegramInitData());
+    const insideTelegram = isInsideTelegramWebApp();
+    const hasInitData = Boolean(getTelegramInitData());
     return (
       <div className="min-h-screen bg-[#F4F7FB] dark:bg-[#060B14] flex items-center justify-center p-5">
         <div className="max-w-md w-full panel-card rounded-3xl p-7 space-y-5">
@@ -193,9 +213,10 @@ function DepotWorkspace() {
               platformu.
             </p>
           </div>
-          {authError && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300">
-              {authError}
+          {(authError || (insideTelegram && !hasInitData)) && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 leading-relaxed">
+              {authError ||
+                'Telegram oturum bilgisi alınamadı. Lütfen uygulamayı bot sohbetindeki Menü veya inline "Depo Panelini Aç" butonuyla yeniden açın.'}
             </div>
           )}
           {!insideTelegram ? (
@@ -348,6 +369,8 @@ function DepotWorkspace() {
               loading={dataLoading}
               onRefresh={refreshAllData}
               onToast={showToast}
+              autoOpenAdd={autoOpenStockAdd}
+              onAutoOpenHandled={() => setAutoOpenStockAdd(false)}
             />
           )}
           {activeTab === 'quotes' && (

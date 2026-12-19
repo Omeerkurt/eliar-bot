@@ -883,26 +883,41 @@ app.get('/api/scheduler/status', requireAuth, async (_req: AuthRequest, res: Res
 
 // --- Katalog Uçları ---
 
+function foldTurkishForSearch(input: string): string {
+  return input
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'i')
+    .replace(/ş/g, 's')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 app.get('/api/catalog', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const q = typeof req.query['q'] === 'string' ? req.query['q'].trim() : '';
-    const rows = q
-      ? await db
-          .select()
-          .from(catalogItems)
-          .where(
-            or(
-              ilike(catalogItems.code, `%${q}%`),
-              ilike(catalogItems.name, `%${q}%`),
-              ilike(catalogItems.specs, `%${q}%`),
-            ),
-          )
-          .orderBy(catalogItems.code)
-          .limit(300)
-      : await db.select().from(catalogItems).orderBy(catalogItems.code).limit(300);
+    const rawQ = typeof req.query['q'] === 'string' ? req.query['q'].trim() : '';
+    const tokens = foldTurkishForSearch(rawQ).split(' ').filter(Boolean);
+    const allRows = await db.select().from(catalogItems).orderBy(catalogItems.code);
+
+    const matched =
+      tokens.length === 0
+        ? allRows.slice(0, 300)
+        : allRows
+            .filter((r) => {
+              const haystack = foldTurkishForSearch(
+                `${r.code} ${r.name} ${r.category} ${r.specs} ${r.pageRef} ${r.schemaRef}`,
+              );
+              return tokens.every((tok) => haystack.includes(tok));
+            })
+            .slice(0, 300);
 
     res.json({
-      items: rows.map((r) => ({
+      total: allRows.length,
+      items: matched.map((r) => ({
         id: r.id,
         code: r.code,
         name: r.name,
@@ -3854,6 +3869,39 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             await sendTelegramMessage(chatId, card.text, card.replyMarkup);
           }
         }
+      } else if (
+        plainKey === 'stokekle' ||
+        plainKey === 'stok ekle' ||
+        command === 'stokekle'
+      ) {
+        const inline = getMiniAppInlineMarkup('Yeni Stok Ekle (Depo Paneli)', '/?view=stock-add');
+        await sendTelegramMessage(
+          chatId,
+          inline
+            ? 'Yeni stok eklemek için aşağıdaki butona dokunabilir veya bot içinde "/ekle <KOD> <ADET>" yazabilirsin.'
+            : 'Bot içinde stok adedi eklemek için "/ekle <KOD> <ADET>" yazabilirsin (örn: /ekle 91661 2).',
+          inline ?? getBotMainKeyboard(),
+        );
+      } else if (
+        plainKey === 'teklif' ||
+        plainKey === 'teklifler' ||
+        plainKey === 'teklif ai' ||
+        command === 'teklif'
+      ) {
+        const inline = getMiniAppInlineMarkup('Teklif Ekranını Aç', '/?view=quotes');
+        await sendTelegramMessage(
+          chatId,
+          inline
+            ? 'Teklif PDF, fotoğraf veya Excel dosyasını doğrudan buraya gönderebilir ya da paneli açabilirsin.'
+            : 'Teklif PDF, fotoğraf veya Excel dosyasını doğrudan bu sohbete göndererek otomatik okutabilirsin.',
+          inline ?? getBotMainKeyboard(),
+        );
+      } else if (command === 'duzenle' && !args) {
+        await sendTelegramMessage(
+          chatId,
+          'Kullanım: /duzenle <KOD> <YENİ_ADET>\nÖrnek: /duzenle 91661 5',
+          getBotMainKeyboard(),
+        );
       } else if (command === 'duzenle' && args) {
         const parts = args.split(/\s+/);
         const codeArg = (parts[0] || '').toUpperCase();
@@ -3893,6 +3941,12 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
+      } else if (command === 'ekle' && !args) {
+        await sendTelegramMessage(
+          chatId,
+          'Kullanım: /ekle <KOD> <ADET>\nÖrnek: /ekle 91661 2',
+          getBotMainKeyboard(),
+        );
       } else if (command === 'ekle' && args) {
         const parts = args.split(/\s+/);
         const codeArg = (parts[0] || '').toUpperCase();
@@ -3933,6 +3987,12 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
+      } else if (command === 'dus' && !args) {
+        await sendTelegramMessage(
+          chatId,
+          'Kullanım: /dus <KOD> <ADET> <TESİS>\nÖrnek: /dus 91661 1 Pamuk Tekstil',
+          getBotMainKeyboard(),
+        );
       } else if (command === 'dus' && args) {
         const match = args.match(/^(\S+)\s+(\d+)\s+(.+)$/);
         if (!match) {
@@ -4135,6 +4195,12 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           });
           await sendTelegramMessage(chatId, `Teklif Arşivi (Son ${archived.length}):\n${lines.join('\n')}`);
         }
+      } else if (command === 'ref' && !args) {
+        await sendTelegramMessage(
+          chatId,
+          'Kullanım: /ref <REF_NO>\nÖrnek: /ref ELR-2026-01',
+          getBotMainKeyboard(),
+        );
       } else if (command === 'ref' && args) {
         const refQuery = args;
         const all = await loadQuotesWithItems();
@@ -4159,6 +4225,12 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             .join('\n');
           await sendTelegramMessage(chatId, `Referans Arama Sonucu:\n${lines}`);
         }
+      } else if (command === 'gecmis' && !args) {
+        await sendTelegramMessage(
+          chatId,
+          'Kullanım: /gecmis <TESİS_ADI>\nÖrnek: /gecmis Pamuk Tekstil',
+          getBotMainKeyboard(),
+        );
       } else if (command === 'gecmis' && args) {
         const customerQuery = args;
         const matchedSales = await db

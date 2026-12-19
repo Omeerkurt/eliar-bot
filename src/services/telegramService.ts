@@ -102,9 +102,17 @@ export function getBotMainKeyboard(): Record<string, unknown> {
   };
 }
 
-export function getMiniAppInlineMarkup(label = 'Depo Panelini Aç'): Record<string, unknown> | undefined {
-  const url = getMiniAppUrl();
-  if (!url) return undefined;
+export function getMiniAppInlineMarkup(
+  label = 'Depo Panelini Aç',
+  viewPath?: string,
+): Record<string, unknown> | undefined {
+  const baseUrl = getMiniAppUrl();
+  if (!baseUrl) return undefined;
+  let url = baseUrl;
+  if (viewPath) {
+    const cleanPath = viewPath.startsWith('/') ? viewPath : `/${viewPath}`;
+    url = `${baseUrl}${cleanPath}`;
+  }
   return {
     inline_keyboard: [[{ text: label, web_app: { url } }]],
   };
@@ -127,7 +135,17 @@ export async function syncTelegramBotUi(): Promise<void> {
           { command: 'menu', description: 'Alt menüyü göster' },
           { command: 'ozet', description: 'Canlı depo ve teklif özeti' },
           { command: 'stok', description: 'Stokları ve kritik listeyi gör' },
+          { command: 'stokekle', description: 'Yeni stok ekleme ekranını aç' },
+          { command: 'teklif', description: 'Teklif yükleme/inceleme ekranı' },
           { command: 'bekleyenler', description: 'Bekleyen teklifleri gör' },
+          { command: 'arsiv', description: 'Sonuçlanmış teklif arşivi' },
+          { command: 'satislar', description: 'Son satış kayıtları' },
+          { command: 'katalog', description: 'Katalogda parça ara' },
+          { command: 'gecmis', description: 'Tesise satılan parçalar' },
+          { command: 'ref', description: 'Referans numarasına göre ara' },
+          { command: 'ekle', description: 'Stoka adet ekle' },
+          { command: 'dus', description: 'Stoktan düş / satış kaydet' },
+          { command: 'duzenle', description: 'Stok adedini doğrudan düzelt' },
         ],
       }),
     });
@@ -135,7 +153,7 @@ export async function syncTelegramBotUi(): Promise<void> {
       const body = await cmdRes.text().catch(() => '');
       console.warn('Telegram setMyCommands başarısız:', cmdRes.status, body);
     } else {
-      console.log('Telegram bot komutları güncellendi (/start, /menu, /ozet, /stok, /bekleyenler).');
+      console.log('Telegram bot komutları güncellendi.');
     }
   } catch (err) {
     console.error('Telegram komut listesi güncellenemedi:', err);

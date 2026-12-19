@@ -1,5 +1,5 @@
 import { auth } from './firebase.ts';
-import { getTelegramInitData } from './telegram.ts';
+import { getTelegramInitData, isInsideTelegramWebApp } from './telegram.ts';
 import type {
   ApproveStockHandling,
   AppNotification,
@@ -40,6 +40,9 @@ async function buildHeaders(extra?: HeadersInit): Promise<Headers> {
   const tgInitData = getTelegramInitData();
   if (tgInitData) {
     headers.set('X-Telegram-Init-Data', tgInitData);
+    return headers;
+  }
+  if (isInsideTelegramWebApp()) {
     return headers;
   }
   try {
@@ -98,7 +101,7 @@ export const api = {
 
   // Katalog
   searchCatalog: (q: string) =>
-    apiRequest<{ items: CatalogItem[] }>(`/api/catalog?q=${encodeURIComponent(q)}`),
+    apiRequest<{ items: CatalogItem[]; total?: number }>(`/api/catalog?q=${encodeURIComponent(q)}`),
   addCatalogToStock: (
     catalogId: string,
     payload: { quantity: number; minStock: number; location: string; requestId: string },

@@ -20,6 +20,8 @@ interface TelegramHapticFeedback {
 
 export interface TelegramWebApp {
   initData?: string;
+  platform?: string;
+  version?: string;
   initDataUnsafe?: {
     user?: {
       id: number;
@@ -49,13 +51,105 @@ declare global {
   }
 }
 
+const INIT_DATA_CACHE_KEY = 'tg_init_data_cache';
+
 export function getTelegramWebApp(): TelegramWebApp | null {
   if (typeof window === 'undefined') return null;
   return window.Telegram?.WebApp ?? null;
 }
 
+function extractInitDataFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const fromHash = hashParams.get('tgWebAppData')?.trim();
+    if (fromHash) return fromHash;
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const fromSearch = searchParams.get('tgWebAppData')?.trim();
+    if (fromSearch) return fromSearch;
+  } catch {
+    // ignore URL parsing errors
+  }
+  return '';
+}
+
 export function getTelegramInitData(): string {
-  return getTelegramWebApp()?.initData?.trim() || '';
+  if (typeof window === 'undefined') return '';
+  const direct = getTelegramWebApp()?.initData?.trim() || '';
+  if (direct) {
+    try {
+      window.sessionStorage.setItem(INIT_DATA_CACHE_KEY, direct);
+    } catch {
+      // ignore storage errors
+    }
+    return direct;
+  }
+
+  const fromUrl = extractInitDataFromUrl();
+  if (fromUrl) {
+    try {
+      window.sessionStorage.setItem(INIT_DATA_CACHE_KEY, fromUrl);
+    } catch {
+      // ignore storage errors
+    }
+    return fromUrl;
+  }
+
+  try {
+    return window.sessionStorage.getItem(INIT_DATA_CACHE_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Uygulamanın Telegram Mini App / Telegram içi WebView içinde açılıp açılmadığını algılar.
+ * Telegram içinde Google OAuth (disallowed_useragent) asla tetiklenmemelidir.
+ */
+export function isInsideTelegramWebApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (getTelegramInitData()) return true;
+
+  const tg = getTelegramWebApp();
+  if (tg?.initDataUnsafe?.user?.id) return true;
+  if (tg?.platform && tg.platform !== 'unknown') return true;
+
+  const combinedUrl = `${window.location.search}&${window.location.hash}`;
+  if (
+    combinedUrl.includes('tgWebAppData=') ||
+    combinedUrl.includes('tgWebAppPlatform=') ||
+    combinedUrl.includes('tgWebAppVersion=')
+  ) {
+    return true;
+  }
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/Telegram/i.test(ua)) return true;
+
+  return false;
+}
+
+export type InitialAppView = 'stock' | 'stock-add' | 'quotes' | 'archive' | 'reports' | null;
+
+export function getInitialViewFromUrl(): InitialAppView {
+  if (typeof window === 'undefined') return null;
+  try {
+    const view = new URLSearchParams(window.location.search).get('view')?.trim().toLowerCase();
+    if (
+      view === 'stock' ||
+      view === 'stock-add' ||
+      view === 'quotes' ||
+      view === 'archive' ||
+      view === 'reports'
+    ) {
+      return view;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export function syncTelegramTheme(theme: 'light' | 'dark'): void {

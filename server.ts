@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import dns from 'node:dns';
+import net from 'node:net';
 import express, { type Request, type Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -7,6 +9,19 @@ import { fileURLToPath } from 'node:url';
 import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './src/db/index.ts';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // Eski Node sürümlerinde yok say
+}
+try {
+  (net as { setDefaultAutoSelectFamily?: (val: boolean) => void }).setDefaultAutoSelectFamily?.(
+    false,
+  );
+} catch {
+  // Desteklenmeyen Node sürümlerinde yok say
+}
 import {
   catalogItems,
   idempotencyKeys,
@@ -217,13 +232,38 @@ function getHttpStatusFromPgError(err: unknown): { status: number; message: stri
       message: 'Veritabanı kolonu şemayla uyuşmuyor. Şemayı güncelleyin (npx drizzle-kit push).',
     };
   }
+  if (code === '42883' || code === '42P02') {
+    return {
+      status: 500,
+      message: 'SQL sorgu/şema uyuşmazlığı tespit edildi. Şemayı kontrol edin (npx drizzle-kit push).',
+    };
+  }
   if (code === '28P01') {
     return {
       status: 500,
       message: 'Veritabanı kimlik doğrulaması başarısız (DATABASE_URL bilgisini kontrol edin).',
     };
   }
-  if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT' || code === '57P01') {
+  if (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'
+  ) {
+    return {
+      status: 503,
+      message: 'Veritabanı SSL sertifika doğrulaması başarısız. DATABASE_URL sslmode ayarını kontrol edin.',
+    };
+  }
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'ENOTFOUND' ||
+    code === 'ETIMEDOUT' ||
+    code === '08001' ||
+    code === '08003' ||
+    code === '08006' ||
+    code === '57P01'
+  ) {
     return {
       status: 503,
       message: 'Veritabanına bağlanılamadı. DATABASE_URL ve SSL ayarını kontrol edin.',
@@ -756,11 +796,36 @@ app
     if (req.query['db'] === '1') {
       try {
         await db.execute(sql`SELECT 1`);
-        res.status(200).json({ status: 'ok', ok: true, db: 'ok', time });
+        const [stockCnt, catalogCnt, quoteCnt, saleCnt] = await Promise.all([
+          db.select({ cnt: sql<number>`count(*)::int` }).from(stocks),
+          db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems),
+          db.select({ cnt: sql<number>`count(*)::int` }).from(quotes),
+          db.select({ cnt: sql<number>`count(*)::int` }).from(sales),
+        ]);
+        res.status(200).json({
+          status: 'ok',
+          ok: true,
+          db: 'ok',
+          tables: {
+            stocks: stockCnt[0]?.cnt ?? 0,
+            catalog: catalogCnt[0]?.cnt ?? 0,
+            quotes: quoteCnt[0]?.cnt ?? 0,
+            sales: saleCnt[0]?.cnt ?? 0,
+          },
+          time,
+        });
       } catch (err) {
         const pgCode = extractPgErrorCode(err);
+        const mapped = getHttpStatusFromPgError(err);
         console.error(`Veritabanı sağlık kontrolü başarısız (code=${pgCode ?? 'yok'}):`, err);
-        res.status(503).json({ status: 'error', ok: false, db: 'error', code: pgCode, time });
+        res.status(mapped?.status ?? 503).json({
+          status: 'error',
+          ok: false,
+          db: 'error',
+          code: pgCode,
+          error: mapped?.message ?? 'Veritabanı sorgusu başarısız oldu.',
+          time,
+        });
       }
       return;
     }
@@ -3756,6 +3821,9 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
 
       const operator = resolveOperatorByTelegramId(fromId);
       const { command, args, plainKey } = normalizeTelegramInput(text);
+      console.log(
+        `[Telegram Webhook] chat_id=${chatId} operator=${operator} command=${command} args_len=${args.length}`,
+      );
 
       // 1) Karşılama & Alt Menü
       if (
@@ -3851,16 +3919,18 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
         await sendTelegramMessage(chatId, payload.text, payload.replyMarkup);
       } else if ((command === 'stok' || command === 'stoklar') && args) {
         const q = args;
-        const found = await db
+        const tokens = foldTurkishForSearch(q).split(' ').filter(Boolean);
+        const allActive = await db
           .select()
           .from(stocks)
-          .where(
-            and(
-              eq(stocks.isArchived, false),
-              or(ilike(stocks.code, `%${q}%`), ilike(stocks.name, `%${q}%`)),
-            ),
-          )
-          .limit(5);
+          .where(eq(stocks.isArchived, false))
+          .orderBy(stocks.name);
+        const found = allActive
+          .filter((s) => {
+            const hay = foldTurkishForSearch(`${s.code || ''} ${s.name} ${s.category} ${s.location}`);
+            return tokens.every((tok) => hay.includes(tok));
+          })
+          .slice(0, 5);
         if (found.length === 0) {
           await sendTelegramMessage(chatId, `"${q}" ile eşleşen aktif stok bulunamadı.`);
         } else {
@@ -4068,29 +4138,53 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
         }
       } else if (command === 'katalog' && !args) {
         const [catCnt] = await db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems);
-        await sendTelegramMessage(
-          chatId,
-          [
-            `Katalog Arama (${catCnt?.cnt ?? 0} ürün kayıtlı)`,
-            'Parça kodu veya ismi yazarak arayabilirsin (örn: /katalog 91661).',
-          ].join('\n'),
-          getMiniAppInlineMarkup('Katalogda Ara'),
-        );
+        const total = catCnt?.cnt ?? 0;
+        if (total === 0) {
+          await sendTelegramMessage(
+            chatId,
+            'Katalog tablosu henüz boş. Parçaları Depo Paneli üzerinden yükleyebilirsiniz.',
+            getMiniAppInlineMarkup('Depo Panelini Aç'),
+          );
+        } else {
+          const sampleRows = await db
+            .select()
+            .from(catalogItems)
+            .orderBy(catalogItems.code)
+            .limit(6);
+          const preview = sampleRows
+            .map((c) => `• [${c.code}] ${c.name} (${c.category})`)
+            .join('\n');
+          await sendTelegramMessage(
+            chatId,
+            [
+              `Katalog (${total} ürün kayıtlı)`,
+              '',
+              preview,
+              '',
+              'Arama için: /katalog <kod veya ad> (örn: /katalog 91661)',
+            ].join('\n'),
+            getMiniAppInlineMarkup('Katalogda Ara'),
+          );
+        }
       } else if (command === 'katalog' && args) {
         const q = args;
-        const found = await db
-          .select()
-          .from(catalogItems)
-          .where(
-            or(
-              ilike(catalogItems.code, `%${q}%`),
-              ilike(catalogItems.name, `%${q}%`),
-              ilike(catalogItems.specs, `%${q}%`),
-            ),
-          )
-          .limit(5);
+        const tokens = foldTurkishForSearch(q).split(' ').filter(Boolean);
+        const allCat = await db.select().from(catalogItems).orderBy(catalogItems.code);
+        const found = allCat
+          .filter((c) => {
+            const hay = foldTurkishForSearch(
+              `${c.code} ${c.name} ${c.category} ${c.specs} ${c.pageRef} ${c.schemaRef}`,
+            );
+            return tokens.every((tok) => hay.includes(tok));
+          })
+          .slice(0, 5);
         if (found.length === 0) {
-          await sendTelegramMessage(chatId, `Katalogda "${q}" ile eşleşen parça bulunamadı.`);
+          await sendTelegramMessage(
+            chatId,
+            allCat.length === 0
+              ? 'Katalog tablosu henüz boş.'
+              : `Katalogda "${q}" ile eşleşen parça bulunamadı.`,
+          );
         } else {
           for (const c of found) {
             await sendTelegramMessage(
@@ -4269,14 +4363,18 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
     res.json({ ok: true });
   } catch (err) {
     const pgCode = extractPgErrorCode(err);
+    const mapped = getHttpStatusFromPgError(err);
     console.error(
       `[Telegram Webhook Hatası] chat_id=${replyChatId || 'yok'} from_id=${replyFromId || 'yok'} pgCode=${pgCode ?? 'yok'}:`,
       err,
     );
     if (replyChatId) {
+      const hint = mapped?.message
+        ? `\n${mapped.message}`
+        : '\nLütfen biraz sonra tekrar deneyin.';
       await sendTelegramMessage(
         replyChatId,
-        '⚠️ İşlem sırasında sunucu/veritabanı hatası oluştu. Lütfen biraz sonra tekrar deneyin.',
+        `⚠️ İşlem sırasında sunucu/veritabanı hatası oluştu.${hint}`,
         getBotMainKeyboard(),
       );
     }
@@ -4326,11 +4424,14 @@ const restorePayloadSchema = z.object({
   version: z.number().int().min(1).max(1),
   data: z.object({
     stocks: z.array(z.record(z.string(), z.unknown())),
-    stockMovements: z.array(z.record(z.string(), z.unknown())),
+    stockMovements: z.array(z.record(z.string(), z.unknown())).optional().default([]),
     sales: z.array(z.record(z.string(), z.unknown())),
     saleItems: z.array(z.record(z.string(), z.unknown())),
     workOrders: z.array(z.record(z.string(), z.unknown())),
     workOrderParts: z.array(z.record(z.string(), z.unknown())),
+    quotes: z.array(z.record(z.string(), z.unknown())).optional(),
+    quoteItems: z.array(z.record(z.string(), z.unknown())).optional(),
+    catalogItems: z.array(z.record(z.string(), z.unknown())).optional(),
   }),
 });
 
@@ -4347,6 +4448,14 @@ app.post('/api/restore', requireAuth, async (req: AuthRequest, res: Response) =>
       await tx.delete(stockMovements);
       await tx.delete(stocks);
       await tx.delete(idempotencyKeys);
+
+      if (d.quotes !== undefined) {
+        await tx.delete(quoteItems);
+        await tx.delete(quotes);
+      }
+      if (d.catalogItems !== undefined) {
+        await tx.delete(catalogItems);
+      }
 
       if (d.stocks.length > 0) {
         await tx.insert(stocks).values(
@@ -4373,6 +4482,26 @@ app.post('/api/restore', requireAuth, async (req: AuthRequest, res: Response) =>
               updatedAt: r['updatedAt'] ? new Date(String(r['updatedAt'])) : new Date(),
             };
           }),
+        );
+      }
+
+      if (d.stockMovements.length > 0) {
+        await tx.insert(stockMovements).values(
+          d.stockMovements.map((r) => ({
+            id: z.string().uuid().parse(r['id']),
+            stockId: z.string().uuid().parse(r['stockId']),
+            type: String(r['type'] || 'EDIT'),
+            previousQty: Math.round(Number(r['previousQty']) || 0),
+            newQty: Math.round(Number(r['newQty']) || 0),
+            deltaQty: Math.round(Number(r['deltaQty']) || 0),
+            reason: String(r['reason'] ?? ''),
+            notes: String(r['notes'] ?? ''),
+            operatorName: operatorSchema.catch('Ömer').parse(r['operatorName']),
+            referenceType: r['referenceType'] ? String(r['referenceType']) : null,
+            referenceId: r['referenceId'] ? z.string().uuid().parse(r['referenceId']) : null,
+            requestId: r['requestId'] ? String(r['requestId']) : null,
+            createdAt: r['createdAt'] ? new Date(String(r['createdAt'])) : new Date(),
+          })),
         );
       }
 
@@ -4453,9 +4582,71 @@ app.post('/api/restore', requireAuth, async (req: AuthRequest, res: Response) =>
           })),
         );
       }
+
+      if (d.quotes && d.quotes.length > 0) {
+        await tx.insert(quotes).values(
+          d.quotes.map((r) => ({
+            id: z.string().uuid().parse(r['id']),
+            type: quoteTypeSchema.catch('INCOMING_QUOTE').parse(r['type']),
+            customerName: String(r['customerName'] || 'Teklif'),
+            referenceNo: String(r['referenceNo'] ?? ''),
+            documentDate: String(r['documentDate'] || getTashkentDateString()),
+            currency: currencySchema.catch('USD').parse(r['currency']),
+            totalAmount: String(Math.max(0, Number(r['totalAmount']) || 0)),
+            status: quoteStatusSchema.catch('PENDING').parse(r['status']),
+            operatorName: operatorSchema.catch('Ömer').parse(r['operatorName']),
+            notes: String(r['notes'] ?? ''),
+            evaluationNote: String(r['evaluationNote'] ?? ''),
+            fileName: String(r['fileName'] ?? ''),
+            fileHash: r['fileHash'] ? String(r['fileHash']) : null,
+            rejectionReason: r['rejectionReason'] ? String(r['rejectionReason']) : null,
+            decidedBy: r['decidedBy'] ? String(r['decidedBy']) : null,
+            parseError: r['parseError'] ? String(r['parseError']) : null,
+            convertedSaleId: r['convertedSaleId'] ? z.string().uuid().parse(r['convertedSaleId']) : null,
+            linkedSaleId: r['linkedSaleId'] ? z.string().uuid().parse(r['linkedSaleId']) : null,
+            lastRemindedAt: r['lastRemindedAt'] ? new Date(String(r['lastRemindedAt'])) : null,
+            decidedAt: r['decidedAt'] ? new Date(String(r['decidedAt'])) : null,
+            requestId: r['requestId'] ? String(r['requestId']) : null,
+            createdAt: r['createdAt'] ? new Date(String(r['createdAt'])) : new Date(),
+            updatedAt: r['updatedAt'] ? new Date(String(r['updatedAt'])) : new Date(),
+          })),
+        );
+      }
+
+      if (d.quoteItems && d.quoteItems.length > 0) {
+        await tx.insert(quoteItems).values(
+          d.quoteItems.map((r) => ({
+            id: z.string().uuid().parse(r['id']),
+            quoteId: z.string().uuid().parse(r['quoteId']),
+            stockId: r['stockId'] ? z.string().uuid().parse(r['stockId']) : null,
+            code: String(r['code'] ?? ''),
+            name: String(r['name'] ?? ''),
+            unit: String(r['unit'] ?? 'Adet'),
+            quantity: Math.max(1, Math.round(Number(r['quantity']) || 1)),
+            unitPrice: String(Math.max(0, Number(r['unitPrice']) || 0)),
+            currency: currencySchema.catch('USD').parse(r['currency']),
+            lineTotal: String(Math.max(0, Number(r['lineTotal']) || 0)),
+          })),
+        );
+      }
+
+      if (d.catalogItems && d.catalogItems.length > 0) {
+        await tx.insert(catalogItems).values(
+          d.catalogItems.map((r) => ({
+            id: z.string().uuid().parse(r['id']),
+            code: String(r['code'] ?? '').trim(),
+            name: String(r['name'] ?? 'Parça'),
+            category: categorySchema.catch('Mekatronik').parse(r['category']),
+            specs: String(r['specs'] ?? ''),
+            pageRef: String(r['pageRef'] ?? ''),
+            schemaRef: String(r['schemaRef'] ?? ''),
+            createdAt: r['createdAt'] ? new Date(String(r['createdAt'])) : new Date(),
+          })),
+        );
+      }
     });
 
-    res.json({ ok: true, message: 'JSON yedeği başarıyla geri yüklendi.' });
+    res.json({ ok: true, message: 'Tam JSON yedeği (stok, satış, teklif ve katalog dahil) başarıyla geri yüklendi.' });
   } catch (err) {
     handleApiError(res, err, 'Yedek geri yüklenemedi.');
   }

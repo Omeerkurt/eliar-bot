@@ -1,0 +1,39 @@
+ELİAR & ELİPS DEPO — GELİŞTİRME VE YENİLİK ÖNERİLERİ
+====================================================================
+
+Aşağıdaki maddeler sistemi daha hızlı, hatasız ve verimli hâle getirmek için
+öncelik sırasına göre gruplandırılmıştır.
+
+1. KISA VADELİ (HIZLI KAZANIM)
+--------------------------------------------------------------------
+- Telegram sohbetine doğrudan teklif PDF dosyası veya fotoğrafı atıldığında
+  otomatik okuyup aynı Teklif Arşivi listesine "Onay Bekliyor" olarak düşüren
+  doğrudan köprü.
+- Telegram üzerinden hızlı sorgulama komutları (/stok, /kritik, /bekleyen)
+  ile uygulamayı açmadan anlık özet ve durum kontrolü.
+- Otomatik kritik stok sabah özeti: her sabah veya haftalık belirli saatte
+  tükenen ve alt sınırın altına inen parçaların Telegram bildirimiyle iletilmesi.
+- Sık talep edilen parçalar için hazır hızlı sepet şablonları oluşturma.
+
+2. ORTA VADELİ (VERİMLİLİK)
+--------------------------------------------------------------------
+- Barkod / QR kod etiket basımı ve telefon kamerasıyla okutup tek dokunuşla
+  stok giriş veya düşüm yapabilme.
+- Çoklu depo / raf konumu filtreleri ve hızlı raf sayım (envanter eşitleme)
+  modu.
+- Müşteri / fabrika bazlı geçmiş fiyat görünümü: aynı parçanın daha önce
+  hangi tesise hangi birim fiyattan teklif edildiğini veya satıldığını tek
+  tıkla görme.
+- Son 90 günlük tüketim hızına göre otomatik minimum stok önerisi.
+- Tedarikçi yanıt süresi ve teklif onay/red dönüşüm oranı istatistikleri.
+- Detaylı denetim kaydı (hangi işlem kim tarafından, ne zaman yapıldı;
+  önceki ve sonraki stok miktarı neydi) ve rol bazlı yetki ayrımı.
+
+3. UZUN VADELİ (OTOMASYON VE DAYANIKLILIK)
+--------------------------------------------------------------------
+- Otomatik gece veritabanı yedeği: JSON veya SQL çıktısının şifreli olarak
+  Telegram yedek kanalına veya Google Drive alanına aktarılması.
+- Zayıf saha interneti (çevrimdışı) için güvenli okuma önbelleği ve bağlantı
+  geldiğinde sırayla gönderilen bekleyen işlem kuyruğu.
+- Yüklenen teklif ekleri ve parça fotoğraflarını otomatik sıkıştırıp harici
+  nesne depolamaya (R2 / S3 benzeri CDN) taşıyarak veritabanını hafif tutma.

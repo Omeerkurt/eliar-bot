@@ -1,0 +1,6 @@
+{
+  "name": "Eliar & Elips Depo — İş Santrali",
+  "description": "Endüstriyel yedek parça depo, satış, yapay zeka destekli teklif analizi ve saha iş emri yönetim platformu.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

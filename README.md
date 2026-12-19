@@ -147,8 +147,9 @@ Servisin ücretsiz veya uykuya geçen planlarda aktif kalması ve kesinti bildir
 
 ## 5. Telegram Mini App Bağlantısı
 
-1. Telegram’da **`@BotFather`** botunu açın ve `/mybots` komutuyla ilgili botu seçin.
-2. **Bot Settings > Menu Button > Configure menu button** adımına girin.
-3. Render’dan aldığınız `https://<render-servis-adresi>.onrender.com` adresini kaydedin.
+1. Render üzerinde `APP_URL` ve `WEBAPP_URL` değişkenlerini **canlı Render adresinize** (`https://<render-servis-adresi>.onrender.com`) ayarlayın. `github.io` gibi yalnızca statik dosya sunan adreslerde API bulunmadığından Mini App çalışmaz.
+2. Sunucu açıldığında botun sol alt **Menü** butonu (`setChatMenuButton`) ve sade komut listesi (`/start`, `/stok`, `/ozet`) otomatik olarak güncellenir.
+3. Gerekirse Telegram’da **`@BotFather`** > `/mybots` > bot seçimi > **Bot Settings > Menu Button > Configure menu button** adımından aynı Render adresini elle de doğrulayabilirsiniz.
 4. Güvenlik için bot tokenı daha önce herhangi bir yerde paylaşıldıysa `@BotFather` üzerinden `/revoke` komutuyla tokenı yenileyin ve yalnızca sunucu ortam değişkeninde (`TELEGRAM_BOT_TOKEN`) güncelleyin.
-5. Telegram doğrulaması sunucu tarafında ham `initData` HMAC-SHA256 imzasıyla yapılır; `ALLOWED_TELEGRAM_IDS` dışındaki hesaplar veriye erişemez.
+5. Telegram doğrulaması sunucu tarafında ham `initData` HMAC-SHA256 imzasıyla yapılır; bot ve Mini App aynı yetki listesini (`ALLOWED_TELEGRAM_IDS`, `OMER_CHAT_ID`, `KAMIL_CHAT_ID`) kullanır.
+6. Yeni bir Render PostgreSQL veritabanı boş başlar; `/stok` ekranında ürünlerin görünmesi için uygulamadan Excel stok dosyanızı bir kez içe aktarın.

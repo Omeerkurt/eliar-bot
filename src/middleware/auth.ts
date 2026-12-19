@@ -3,20 +3,11 @@ import type { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
+import { getAllowedTelegramIds } from '../services/telegramService.ts';
 import type { AuthUser, OperatorName } from '../lib/types.ts';
 
 export interface AuthRequest extends Request {
   authUser?: AuthUser;
-}
-
-function getAllowedTelegramIds(): Set<string> {
-  const raw = process.env['ALLOWED_TELEGRAM_IDS'] ?? '';
-  return new Set(
-    raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
 }
 
 export function isDevBypassEnabled(): boolean {
@@ -90,8 +81,19 @@ export function verifyTelegramInitData(initData: string): {
       return { valid: false, reason: 'Telegram kullanıcı ID geçersiz.' };
     }
     const allowed = getAllowedTelegramIds();
-    if (allowed.size === 0 || !allowed.has(tgId)) {
-      return { valid: false, reason: 'Bu Telegram hesabının depo erişim yetkisi yok.' };
+    if (allowed.size === 0) {
+      console.warn('Telegram Mini App reddedildi: Sunucuda yetkili ID tanımlı değil (ALLOWED_TELEGRAM_IDS / OMER_CHAT_ID / KAMIL_CHAT_ID).');
+      return {
+        valid: false,
+        reason: 'Sunucuda yetkili Telegram ID listesi tanımlı değil (ALLOWED_TELEGRAM_IDS / OMER_CHAT_ID / KAMIL_CHAT_ID).',
+      };
+    }
+    if (!allowed.has(tgId)) {
+      console.warn(`Telegram Mini App reddedildi: Kullanıcı ID (${tgId}) yetkili listede değil.`);
+      return {
+        valid: false,
+        reason: `Bu Telegram hesabının (${tgId}) depo erişim yetkisi yok. Yöneticiden bu ID'yi eklemesini isteyin.`,
+      };
     }
     return {
       valid: true,

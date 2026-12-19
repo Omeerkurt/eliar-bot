@@ -35,14 +35,19 @@ import {
   isSpreadsheetMimeOrName,
 } from './src/services/ocrService.ts';
 import {
+  BOT_MAIN_KEYBOARD,
   answerCallbackQuery,
   dispatchNotification,
   downloadTelegramFile,
+  editTelegramMessageText,
+  getMiniAppInlineMarkup,
+  getMiniAppUrl,
   getRecipientChatIds,
   isAuthorizedTelegramId,
   resolveOperatorByTelegramId,
   sendTelegramDocument,
   sendTelegramMessage,
+  syncTelegramBotUi,
 } from './src/services/telegramService.ts';
 import { findBestStockMatchSmart } from './src/lib/stockMatcher.ts';
 import { startAutomationScheduler } from './src/services/scheduler.ts';
@@ -2945,7 +2950,183 @@ app.get('/api/reports', requireAuth, async (req: AuthRequest, res: Response) => 
   }
 });
 
-// --- Telegram Bot Webhook (Görüntüleme, Düzenleme, Katalog, Satış, İş Emri & inline butonlar) ---
+// --- Telegram Bot Webhook (Alt Menü Çubuğu, Stoklar, Katalog, Satış, Teklif & inline butonlar) ---
+
+const BOT_STOCK_PAGE_SIZE = 6;
+type BotStockRow = typeof stocks.$inferSelect;
+
+function getStockStatusIcon(qty: number, minStock: number): string {
+  if (qty <= 0) return '⛔';
+  if (minStock > 0 && qty <= minStock) return '🟡';
+  return '🟢';
+}
+
+function normalizeBotStockCat(raw: string): string {
+  if (raw === 'zero' || raw === 'Mekatronik' || raw === 'Elektronik' || raw === 'Kontrolörler') {
+    return raw;
+  }
+  return 'all';
+}
+
+function getBotStockCatLabel(catKey: string): string {
+  if (catKey === 'zero') return 'Stokta Bulunmayan';
+  if (catKey === 'all') return 'Tüm Stoklar';
+  return catKey;
+}
+
+function filterStocksByBotCat(rows: BotStockRow[], catKey: string): BotStockRow[] {
+  if (catKey === 'zero') return rows.filter((s) => s.quantity <= 0);
+  if (catKey === 'all') return rows;
+  return rows.filter((s) => s.category === catKey);
+}
+
+function buildStockOverviewPayload(activeRows: BotStockRow[]): {
+  text: string;
+  replyMarkup?: Record<string, unknown>;
+} {
+  if (activeRows.length === 0) {
+    return {
+      text: [
+        '📦 Depoda henüz kayıtlı stok bulunmuyor.',
+        '',
+        'İlk stoklarınızı uygulamadan Excel olarak içe aktarabilir veya tek tek ekleyebilirsiniz.',
+      ].join('\n'),
+      replyMarkup: getMiniAppInlineMarkup('📱 Uygulamayı Aç ve Excel Yükle'),
+    };
+  }
+
+  const totalQty = activeRows.reduce((sum, s) => sum + s.quantity, 0);
+  const zeroCnt = activeRows.filter((s) => s.quantity <= 0).length;
+  const lowCnt = activeRows.filter((s) => s.quantity > 0 && s.minStock > 0 && s.quantity <= s.minStock).length;
+  const mekCnt = activeRows.filter((s) => s.category === 'Mekatronik').length;
+  const eleCnt = activeRows.filter((s) => s.category === 'Elektronik').length;
+  const konCnt = activeRows.filter((s) => s.category === 'Kontrolörler').length;
+
+  const text = [
+    '📦 Stok Yönetimi',
+    `• Aktif Stok: ${activeRows.length}  |  Toplam Adet: ${totalQty}`,
+    `• Stokta Yok: ${zeroCnt}  |  Alt Sınırda: ${lowCnt}`,
+    '',
+    'Görüntülemek için bir kategori seçin veya doğrudan kod/ad arayın (örn: /stok 91661):',
+  ].join('\n');
+
+  const inlineRows: Array<Array<Record<string, unknown>>> = [
+    [
+      { text: `Tümü (${activeRows.length})`, callback_data: 'stk_cat:all:0' },
+      { text: `⛔ Yok (${zeroCnt})`, callback_data: 'stk_cat:zero:0' },
+    ],
+    [
+      { text: `Mekatronik (${mekCnt})`, callback_data: 'stk_cat:Mekatronik:0' },
+      { text: `Elektronik (${eleCnt})`, callback_data: 'stk_cat:Elektronik:0' },
+    ],
+    [{ text: `Kontrolörler (${konCnt})`, callback_data: 'stk_cat:Kontrolörler:0' }],
+  ];
+  const miniAppUrl = getMiniAppUrl();
+  if (miniAppUrl) {
+    inlineRows.push([{ text: '📱 Uygulamada Aç', web_app: { url: miniAppUrl } }]);
+  }
+
+  return { text, replyMarkup: { inline_keyboard: inlineRows } };
+}
+
+function buildStockCategoryPagePayload(
+  activeRows: BotStockRow[],
+  rawCatKey: string,
+  requestedPage: number,
+): { text: string; replyMarkup: Record<string, unknown> } {
+  const catKey = normalizeBotStockCat(rawCatKey);
+  const filtered = filterStocksByBotCat(activeRows, catKey);
+  const label = getBotStockCatLabel(catKey);
+
+  if (filtered.length === 0) {
+    return {
+      text: `📦 ${label}\n\nBu görünümde kayıtlı ürün bulunmuyor.`,
+      replyMarkup: {
+        inline_keyboard: [[{ text: '◀ Kategorilere Dön', callback_data: 'stk_menu' }]],
+      },
+    };
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / BOT_STOCK_PAGE_SIZE));
+  const page = Math.min(Math.max(0, requestedPage), totalPages - 1);
+  const slice = filtered.slice(page * BOT_STOCK_PAGE_SIZE, (page + 1) * BOT_STOCK_PAGE_SIZE);
+
+  const lines = slice.map((s) => {
+    const icon = getStockStatusIcon(s.quantity, s.minStock);
+    const shortName = s.name.length > 42 ? `${s.name.slice(0, 41)}…` : s.name;
+    const loc = s.location ? ` · ${s.location}` : '';
+    return `${icon} [${s.code || 'KODSUZ'}] ${shortName}\n   Adet: ${s.quantity} ${s.unit}${loc}`;
+  });
+
+  const editButtons = slice.map((s) => ({
+    text: `✏️ ${s.code ? s.code.slice(0, 12) : s.name.slice(0, 12)}`,
+    callback_data: `stk_card:${s.id}:${catKey}:${page}`,
+  }));
+  const inlineRows: Array<Array<Record<string, unknown>>> = [];
+  for (let i = 0; i < editButtons.length; i += 2) {
+    inlineRows.push(editButtons.slice(i, i + 2));
+  }
+
+  if (totalPages > 1) {
+    const navRow: Array<Record<string, unknown>> = [];
+    if (page > 0) navRow.push({ text: '◀ Önceki', callback_data: `stk_cat:${catKey}:${page - 1}` });
+    navRow.push({ text: `${page + 1}/${totalPages}`, callback_data: `stk_cat:${catKey}:${page}` });
+    if (page < totalPages - 1) navRow.push({ text: 'Sonraki ▶', callback_data: `stk_cat:${catKey}:${page + 1}` });
+    inlineRows.push(navRow);
+  }
+  inlineRows.push([{ text: '◀ Kategoriler', callback_data: 'stk_menu' }]);
+
+  const text = [
+    `📦 ${label} (${filtered.length} stok · Sayfa ${page + 1}/${totalPages})`,
+    '',
+    lines.join('\n\n'),
+  ].join('\n');
+
+  return { text, replyMarkup: { inline_keyboard: inlineRows } };
+}
+
+function buildStockCardPayload(
+  s: BotStockRow,
+  catKey = 'all',
+  page = 0,
+): { text: string; replyMarkup: Record<string, unknown> } {
+  const safeCat = normalizeBotStockCat(catKey);
+  const safePage = Number.isInteger(page) && page >= 0 ? page : 0;
+  const icon = getStockStatusIcon(s.quantity, s.minStock);
+
+  return {
+    text: [
+      `${icon} [${s.code || 'KODSUZ'}] ${s.name}`,
+      `Kategori: ${s.category} · Konum: ${s.location || '—'}`,
+      `Mevcut: ${s.quantity} ${s.unit} (Alt sınır: ${s.minStock})`,
+    ].join('\n'),
+    replyMarkup: {
+      inline_keyboard: [
+        [
+          { text: '➕ +1 Ekle', callback_data: `stk_inc:${s.id}:${safeCat}:${safePage}` },
+          { text: '➖ -1 Düş', callback_data: `stk_dec:${s.id}:${safeCat}:${safePage}` },
+        ],
+        [{ text: '◀ Listeye Dön', callback_data: `stk_cat:${safeCat}:${safePage}` }],
+      ],
+    },
+  };
+}
+
+async function sendTelegramWelcome(chatId: string, operator: OperatorName): Promise<void> {
+  const welcomeText = [
+    `👋 Merhaba ${operator}, Eliar & Elips Depo'ya hoş geldin!`,
+    '',
+    'Aşağıdaki alt çubuktan stokları, depo özetini, satışları ve teklifleri tek dokunuşla yönetebilirsin.',
+    'Teklif PDF, fotoğraf veya Excel dosyasını doğrudan sohbete göndererek otomatik okutabilirsin.',
+  ].join('\n');
+
+  await sendTelegramMessage(chatId, welcomeText, BOT_MAIN_KEYBOARD);
+
+  const miniAppMarkup = getMiniAppInlineMarkup('📱 Depo Uygulamasını Aç');
+  if (miniAppMarkup) {
+    await sendTelegramMessage(chatId, '⚡ Mobil paneli doğrudan açmak için:', miniAppMarkup);
+  }
+}
 
 app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
   const expectedSecret = process.env['TELEGRAM_WEBHOOK_SECRET']?.trim();
@@ -2971,7 +3152,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
       callback_query?: {
         id?: string;
         from?: { id?: number | string };
-        message?: { chat?: { id?: number | string } };
+        message?: { chat?: { id?: number | string }; message_id?: number };
         data?: string;
       };
     };
@@ -2990,20 +3171,63 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
 
       const operator = resolveOperatorByTelegramId(fromId);
       const data = update.callback_query.data;
+      const messageId = update.callback_query.message?.message_id;
 
-      if (data.startsWith('stk_inc:') || data.startsWith('stk_dec:')) {
+      if (data === 'stk_menu') {
+        const activeRows = await db
+          .select()
+          .from(stocks)
+          .where(eq(stocks.isArchived, false))
+          .orderBy(stocks.quantity, stocks.code);
+        const payload = buildStockOverviewPayload(activeRows);
+        await answerCallbackQuery(cbId);
+        await editTelegramMessageText(chatId, messageId, payload.text, payload.replyMarkup);
+      } else if (data.startsWith('stk_cat:')) {
+        const [, rawCat = 'all', rawPage = '0'] = data.split(':');
+        const activeRows = await db
+          .select()
+          .from(stocks)
+          .where(eq(stocks.isArchived, false))
+          .orderBy(stocks.quantity, stocks.name);
+        const pageNum = Number.parseInt(rawPage, 10);
+        const payload = buildStockCategoryPagePayload(
+          activeRows,
+          rawCat,
+          Number.isFinite(pageNum) ? pageNum : 0,
+        );
+        await answerCallbackQuery(cbId);
+        await editTelegramMessageText(chatId, messageId, payload.text, payload.replyMarkup);
+      } else if (data.startsWith('stk_card:')) {
+        const [, stockId = '', rawCat = 'all', rawPage = '0'] = data.split(':');
+        if (z.string().uuid().safeParse(stockId).success) {
+          const [s] = await db.select().from(stocks).where(eq(stocks.id, stockId)).limit(1);
+          if (!s || s.isArchived) {
+            await answerCallbackQuery(cbId, 'Stok kaydı bulunamadı.');
+          } else {
+            const pageNum = Number.parseInt(rawPage, 10);
+            const payload = buildStockCardPayload(s, rawCat, Number.isFinite(pageNum) ? pageNum : 0);
+            await answerCallbackQuery(cbId);
+            await editTelegramMessageText(chatId, messageId, payload.text, payload.replyMarkup);
+          }
+        }
+      } else if (data.startsWith('stk_inc:') || data.startsWith('stk_dec:')) {
         const isInc = data.startsWith('stk_inc:');
-        const stockId = data.slice(8).trim();
+        const parts = data.split(':');
+        const stockId = (parts[1] || '').trim();
+        const hasContext = parts.length >= 4;
+        const rawCat = parts[2] || 'all';
+        const pageNum = Number.parseInt(parts[3] || '0', 10);
         if (z.string().uuid().safeParse(stockId).success) {
           const updated = await db.transaction(async (tx) => {
             const [s] = await tx.select().from(stocks).where(eq(stocks.id, stockId)).for('update');
             if (!s || s.isArchived) return null;
             if (!isInc && s.quantity < 1) return { err: 'Stok zaten 0.' as const };
             const nextQty = isInc ? s.quantity + 1 : s.quantity - 1;
-            await tx
+            const [saved] = await tx
               .update(stocks)
               .set({ quantity: nextQty, updatedAt: new Date() })
-              .where(eq(stocks.id, s.id));
+              .where(eq(stocks.id, s.id))
+              .returning();
             await tx.insert(stockMovements).values({
               stockId: s.id,
               type: isInc ? 'IN' : 'OUT',
@@ -3014,7 +3238,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
               notes: '',
               operatorName: operator,
             });
-            return { code: s.code || '', name: s.name, prev: s.quantity, next: nextQty, unit: s.unit };
+            return { row: saved, prev: s.quantity, next: nextQty };
           });
 
           if (!updated) {
@@ -3022,11 +3246,23 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           } else if ('err' in updated) {
             await answerCallbackQuery(cbId, updated.err);
           } else {
-            await answerCallbackQuery(cbId, `${updated.code}: ${updated.prev} → ${updated.next}`);
-            await sendTelegramMessage(
-              chatId,
-              `${isInc ? '➕' : '➖'} [${updated.code}] ${updated.name}\nStok güncellendi: ${updated.prev} → ${updated.next} ${updated.unit} (${operator})`,
+            await answerCallbackQuery(
+              cbId,
+              `${updated.row.code || updated.row.name}: ${updated.prev} → ${updated.next}`,
             );
+            if (hasContext && messageId) {
+              const payload = buildStockCardPayload(
+                updated.row,
+                rawCat,
+                Number.isFinite(pageNum) ? pageNum : 0,
+              );
+              await editTelegramMessageText(chatId, messageId, payload.text, payload.replyMarkup);
+            } else {
+              await sendTelegramMessage(
+                chatId,
+                `${isInc ? '➕' : '➖'} [${updated.row.code}] ${updated.row.name}\nStok güncellendi: ${updated.prev} → ${updated.next} ${updated.row.unit} (${operator})`,
+              );
+            }
           }
         }
       } else if (data.startsWith('cat_add:')) {
@@ -3329,28 +3565,21 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
       const operator = resolveOperatorByTelegramId(fromId);
       const lower = text.toLowerCase();
 
-      if (lower === '/start' || lower === '/yardim' || lower === '/help') {
+      if (
+        lower === '/start' ||
+        lower === '/yardim' ||
+        lower === '/help' ||
+        lower === 'ana menü' ||
+        lower === 'menü'
+      ) {
+        await sendTelegramWelcome(chatId, operator);
+      } else if (lower === '/iptal' || lower === 'iptal') {
         await sendTelegramMessage(
           chatId,
-          [
-            '🏭 Eliar & Elips Depo Bot Komutları:',
-            '',
-            '📑 Teklif PDF, Fotoğraf veya Excel dosyası gönderin — otomatik okunup eşleştirilir!',
-            '📊 /ozet — Canlı depo & satış özeti',
-            '📦 /stok — Stokta bulunmayan ürünler',
-            '🔍 /stok <kod veya ad> — Stok gör & +1/-1 düzenle',
-            '✏️ /duzenle <KOD> <YENİ_ADET> — Stoğu doğrudan güncelle',
-            '➕ /ekle <KOD> <ADET> — Stoka giriş yap',
-            '📤 /dus <KOD> <ADET> <TESİS> — Satış/düşüm kaydet',
-            '📘 /katalog <kod veya ad> — Katalogda ara',
-            '🧾 /satislar — Son 15 satış kaydı',
-            '🏭 /gecmis <TESİS> — Tesise satılan parçalar',
-            '🟡 /bekleyenler — Değerlendirmedeki teklifler (onay/red butonlu)',
-            '🗂 /arsiv — Kabul ve red edilen son teklifler',
-            '🔎 /ref <RefNo> — Referans numarası ara',
-          ].join('\n'),
+          '✅ İşlem iptal edildi. Alt menüden devam edebilirsiniz.',
+          BOT_MAIN_KEYBOARD,
         );
-      } else if (lower === '/ozet') {
+      } else if (lower === '/ozet' || text === '📊 Özet') {
         const activeRows = await db.select().from(stocks).where(eq(stocks.isArchived, false));
         const totalQty = activeRows.reduce((a, s) => a + s.quantity, 0);
         const zero = activeRows.filter((s) => s.quantity === 0).length;
@@ -3363,7 +3592,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
         await sendTelegramMessage(
           chatId,
           [
-            '📊 Canlı Depo Özeti:',
+            '📊 Canlı Depo Özeti',
             `• Aktif Stok: ${activeRows.length}`,
             `• Toplam Adet: ${totalQty}`,
             `• Stokta Bulunmayan: ${zero}`,
@@ -3371,23 +3600,16 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             `• Toplam Satış Kaydı: ${salesCnt?.cnt ?? 0}`,
             `• Katalog Ürünü: ${catCnt?.cnt ?? 0}`,
           ].join('\n'),
+          getMiniAppInlineMarkup('📱 Depo Uygulamasını Aç'),
         );
-      } else if (lower === '/stok') {
+      } else if (lower === '/stok' || text === '📦 Stoklar') {
         const activeRows = await db
           .select()
           .from(stocks)
           .where(eq(stocks.isArchived, false))
-          .orderBy(stocks.quantity, stocks.code);
-        const outOfStock = activeRows.filter((s) => s.quantity === 0).slice(0, 20);
-        if (outOfStock.length === 0) {
-          await sendTelegramMessage(chatId, `📦 Tüm ${activeRows.length} aktif stokta ürün mevcut.`);
-        } else {
-          const lines = outOfStock.map((s) => `• [${s.code}] ${s.name}`);
-          await sendTelegramMessage(
-            chatId,
-            `⛔ Stokta Bulunmayanlar (${outOfStock.length}):\n${lines.join('\n')}\n\nDetay & düzenleme için: /stok <KOD>`,
-          );
-        }
+          .orderBy(stocks.quantity, stocks.name);
+        const payload = buildStockOverviewPayload(activeRows);
+        await sendTelegramMessage(chatId, payload.text, payload.replyMarkup);
       } else if (lower.startsWith('/stok ')) {
         const q = text.slice(6).trim();
         const found = await db
@@ -3404,18 +3626,8 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           await sendTelegramMessage(chatId, `"${q}" ile eşleşen aktif stok bulunamadı.`);
         } else {
           for (const s of found) {
-            await sendTelegramMessage(
-              chatId,
-              `📦 [${s.code}] ${s.name}\nKategori: ${s.category} · Konum: ${s.location || '—'}\nMevcut: ${s.quantity} ${s.unit} (Eşik: ${s.minStock})`,
-              {
-                inline_keyboard: [
-                  [
-                    { text: '➕ +1 Ekle', callback_data: `stk_inc:${s.id}` },
-                    { text: '➖ -1 Düş', callback_data: `stk_dec:${s.id}` },
-                  ],
-                ],
-              },
-            );
+            const card = buildStockCardPayload(s, 'all', 0);
+            await sendTelegramMessage(chatId, card.text, card.replyMarkup);
           }
         }
       } else if (lower.startsWith('/duzenle ')) {
@@ -3571,6 +3783,19 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             });
           }
         }
+      } else if (lower === '/katalog' || text === '📘 Katalog') {
+        const [catCnt] = await db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems);
+        await sendTelegramMessage(
+          chatId,
+          [
+            `📘 Katalog Arama (${catCnt?.cnt ?? 0} ürün kayıtlı)`,
+            '',
+            'Parça kodu veya ismi yazarak arayabilirsiniz:',
+            '• /katalog 91661',
+            '• /katalog pompa',
+          ].join('\n'),
+          getMiniAppInlineMarkup('📱 Katalogda Ara (Uygulama)'),
+        );
       } else if (lower.startsWith('/katalog ')) {
         const q = text.slice(9).trim();
         const found = await db
@@ -3599,7 +3824,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower === '/satislar') {
+      } else if (lower === '/satislar' || text === '🧾 Satışlar') {
         const recent = await db
           .select()
           .from(sales)
@@ -3615,9 +3840,10 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           const sMap = new Map(recent.map((s) => [s.id, s]));
           const lines = items.slice(0, 15).map((i) => {
             const s = sMap.get(i.saleId);
-            return `• ${s?.saleDate} | ${s?.customerName} | [${i.stockCode}] × ${i.quantity}`;
+            const namePart = i.stockName ? ` ${i.stockName}` : '';
+            return `• ${s?.saleDate} | ${s?.customerName}\n  [${i.stockCode}]${namePart} × ${i.quantity} ${i.unit}`;
           });
-          await sendTelegramMessage(chatId, `🧾 Son Satış / Çıkışlar:\n${lines.join('\n')}`);
+          await sendTelegramMessage(chatId, `🧾 Son Satışlar:\n\n${lines.join('\n')}`);
         }
       } else if (lower === '/gorevler') {
         const active = await db
@@ -3645,7 +3871,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower.startsWith('/bekleyenler')) {
+      } else if (lower.startsWith('/bekleyenler') || text === '🟡 Bekleyenler') {
         const pending = await loadQuotesWithItems('PENDING');
         if (pending.length === 0) {
           await sendTelegramMessage(chatId, 'Değerlendirmede bekleyen teklif bulunmuyor.');
@@ -3668,7 +3894,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower === '/arsiv') {
+      } else if (lower === '/arsiv' || text === '🗂 Arşiv') {
         const all = await loadQuotesWithItems();
         const archived = all.filter((q) => q.status === 'APPROVED' || q.status === 'REJECTED').slice(0, 10);
         if (archived.length === 0) {
@@ -3973,6 +4199,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Eliar & Elips Depo sunucusu http://0.0.0.0:${PORT} adresinde çalışıyor.`);
+    void syncTelegramBotUi();
   });
 }
 

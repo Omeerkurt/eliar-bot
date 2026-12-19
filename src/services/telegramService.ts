@@ -55,6 +55,97 @@ export function resolveOperatorByTelegramId(telegramId: string): 'Ömer' | 'Kami
   return 'Ömer';
 }
 
+export const BOT_MAIN_KEYBOARD = {
+  keyboard: [
+    [{ text: '📦 Stoklar' }, { text: '📊 Özet' }],
+    [{ text: '🟡 Bekleyenler' }, { text: '🗂 Arşiv' }],
+    [{ text: '🧾 Satışlar' }, { text: '📘 Katalog' }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+function normalizeHttpsUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim().replace(/\/+$/, '');
+  if (!trimmed || !trimmed.startsWith('https://')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mini App URL adresini belirler.
+ * GitHub Pages gibi arka ucu olmayan statik adres yerine canlı Render / APP_URL adresini tercih eder.
+ */
+export function getMiniAppUrl(): string | null {
+  const renderUrl = normalizeHttpsUrl(process.env['RENDER_EXTERNAL_URL']);
+  const appUrl = normalizeHttpsUrl(process.env['APP_URL']);
+  const webAppUrl = normalizeHttpsUrl(process.env['WEBAPP_URL']);
+
+  if (appUrl && !appUrl.includes('github.io')) return appUrl;
+  if (renderUrl && !renderUrl.includes('github.io')) return renderUrl;
+  if (webAppUrl && !webAppUrl.includes('github.io')) return webAppUrl;
+  return renderUrl || appUrl || webAppUrl || null;
+}
+
+export function getMiniAppInlineMarkup(label = '📱 Depo Uygulamasını Aç'): Record<string, unknown> | undefined {
+  const url = getMiniAppUrl();
+  if (!url) return undefined;
+  return {
+    inline_keyboard: [[{ text: label, web_app: { url } }]],
+  };
+}
+
+export async function syncTelegramBotUi(): Promise<void> {
+  const token = getBotToken();
+  if (!token) return;
+
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { command: 'start', description: 'Ana menü ve alt çubuk' },
+          { command: 'stok', description: 'Stokları görüntüle' },
+          { command: 'ozet', description: 'Depo özeti' },
+        ],
+      }),
+    });
+  } catch (err) {
+    console.error('Telegram komut listesi güncellenemedi:', err);
+  }
+
+  const miniAppUrl = getMiniAppUrl();
+  if (miniAppUrl) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/setChatMenuButton`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          menu_button: {
+            type: 'web_app',
+            text: 'Depo',
+            web_app: { url: miniAppUrl },
+          },
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        console.warn('Telegram Menü Butonu ayarlanamadı:', res.status, body);
+      } else {
+        console.log(`Telegram Mini App menü butonu ayarlandı: ${miniAppUrl}`);
+      }
+    } catch (err) {
+      console.error('Telegram menü butonu güncellenemedi:', err);
+    }
+  }
+}
+
 export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
   const token = getBotToken();
   if (!token || !callbackQueryId) return;
@@ -95,6 +186,40 @@ export async function sendTelegramMessage(
   } catch (err) {
     console.error('Telegram mesaj gönderim hatası:', err);
     return false;
+  }
+}
+
+export async function editTelegramMessageText(
+  chatId: string,
+  messageId: number | undefined,
+  text: string,
+  replyMarkup?: Record<string, unknown>,
+): Promise<boolean> {
+  const token = getBotToken();
+  if (!token || !chatId) return false;
+  if (!messageId) {
+    return sendTelegramMessage(chatId, text, replyMarkup);
+  }
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text,
+        disable_web_page_preview: true,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+    });
+    if (res.ok) return true;
+    const errBody = await res.text().catch(() => '');
+    if (errBody.includes('message is not modified')) return true;
+    return sendTelegramMessage(chatId, text, replyMarkup);
+  } catch (err) {
+    console.error('Telegram mesaj düzenleme hatası:', err);
+    return sendTelegramMessage(chatId, text, replyMarkup);
   }
 }
 

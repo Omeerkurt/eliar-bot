@@ -35,11 +35,11 @@ import {
   isSpreadsheetMimeOrName,
 } from './src/services/ocrService.ts';
 import {
-  BOT_MAIN_KEYBOARD,
   answerCallbackQuery,
   dispatchNotification,
   downloadTelegramFile,
   editTelegramMessageText,
+  getBotMainKeyboard,
   getMiniAppInlineMarkup,
   getMiniAppUrl,
   getRecipientChatIds,
@@ -96,6 +96,67 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '18mb' }));
 
+// CORS: Telegram Mini App WebView ve tanımlı HTTPS alan adları için güvenli ön-kontrol
+const ALLOWED_CORS_HOSTS = new Set<string>([
+  'web.telegram.org',
+  'oauth.telegram.org',
+  'telegram.org',
+]);
+for (const envKey of ['APP_URL', 'WEBAPP_URL', 'RENDER_EXTERNAL_URL']) {
+  const raw = process.env[envKey]?.trim();
+  if (raw) {
+    try {
+      ALLOWED_CORS_HOSTS.add(new URL(raw).origin);
+    } catch {
+      // Geçersiz URL yok sayılır
+    }
+  }
+}
+
+app.use((req: Request, res: Response, next) => {
+  const origin = req.header('origin');
+  if (origin) {
+    let allowed = false;
+    try {
+      const parsed = new URL(origin);
+      const isLocal =
+        process.env['NODE_ENV'] !== 'production' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (
+        isLocal ||
+        ALLOWED_CORS_HOSTS.has(origin) ||
+        ALLOWED_CORS_HOSTS.has(parsed.hostname) ||
+        parsed.hostname.endsWith('.telegram.org') ||
+        parsed.hostname.endsWith('.onrender.com')
+      ) {
+        allowed = true;
+      }
+    } catch {
+      allowed = false;
+    }
+
+    if (allowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Telegram-Init-Data, X-Operator-Name, Accept',
+      );
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
+      );
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 const categorySchema = z.enum(STOCK_CATEGORIES);
 const unitSchema = z.enum(STOCK_UNITS);
 const currencySchema = z.enum(CURRENCIES);
@@ -134,12 +195,40 @@ class AppHttpError extends Error {
   }
 }
 
-function getHttpStatusFromPgError(err: unknown): { status: number; message: string } | null {
+function extractPgErrorCode(err: unknown): string | undefined {
   const pgErr = (err as { code?: string; cause?: { code?: string } }) ?? {};
-  const code = pgErr.code || pgErr.cause?.code;
+  return pgErr.code || pgErr.cause?.code;
+}
+
+function getHttpStatusFromPgError(err: unknown): { status: number; message: string } | null {
+  const code = extractPgErrorCode(err);
   if (code === '23505') return { status: 409, message: 'Bu ürün kodu veya kayıt zaten mevcut.' };
   if (code === '23503') return { status: 409, message: 'Bu kayıt başka işlemlerle ilişkili.' };
   if (code === '22P02') return { status: 400, message: 'Geçersiz veri formatı.' };
+  if (code === '42P01') {
+    return {
+      status: 500,
+      message: 'Veritabanı tablosu bulunamadı. Şemayı güncelleyin (npx drizzle-kit push).',
+    };
+  }
+  if (code === '42703') {
+    return {
+      status: 500,
+      message: 'Veritabanı kolonu şemayla uyuşmuyor. Şemayı güncelleyin (npx drizzle-kit push).',
+    };
+  }
+  if (code === '28P01') {
+    return {
+      status: 500,
+      message: 'Veritabanı kimlik doğrulaması başarısız (DATABASE_URL bilgisini kontrol edin).',
+    };
+  }
+  if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT' || code === '57P01') {
+    return {
+      status: 503,
+      message: 'Veritabanına bağlanılamadı. DATABASE_URL ve SSL ayarını kontrol edin.',
+    };
+  }
   return null;
 }
 
@@ -153,12 +242,14 @@ function handleApiError(res: Response, err: unknown, fallbackMessage: string): v
     res.status(knownStatus).json({ error: err.message });
     return;
   }
+  const pgCode = extractPgErrorCode(err);
   const mapped = getHttpStatusFromPgError(err);
   if (mapped) {
-    res.status(mapped.status).json({ error: mapped.message });
+    console.error(`[API PG Hatası] ${fallbackMessage} (code=${pgCode ?? 'yok'}):`, err);
+    res.status(mapped.status).json({ error: mapped.message, code: pgCode });
     return;
   }
-  console.error(fallbackMessage, err);
+  console.error(`[API Hatası] ${fallbackMessage}:`, err);
   res.status(500).json({ error: fallbackMessage });
 }
 
@@ -666,8 +757,10 @@ app
       try {
         await db.execute(sql`SELECT 1`);
         res.status(200).json({ status: 'ok', ok: true, db: 'ok', time });
-      } catch {
-        res.status(503).json({ status: 'error', ok: false, db: 'error', time });
+      } catch (err) {
+        const pgCode = extractPgErrorCode(err);
+        console.error(`Veritabanı sağlık kontrolü başarısız (code=${pgCode ?? 'yok'}):`, err);
+        res.status(503).json({ status: 'error', ok: false, db: 'error', code: pgCode, time });
       }
       return;
     }
@@ -678,13 +771,47 @@ app
       try {
         await db.execute(sql`SELECT 1`);
         res.status(200).end();
-      } catch {
+      } catch (err) {
+        console.error('Veritabanı HEAD sağlık kontrolü başarısız:', err);
         res.status(503).end();
       }
       return;
     }
     res.status(200).end();
   });
+
+app.get('/api/summary', requireAuth, async (_req: AuthRequest, res: Response) => {
+  try {
+    const [activeRows, salesCnt, catCnt, pendingQuotesCnt, totalQuotesCnt] = await Promise.all([
+      db.select().from(stocks).where(eq(stocks.isArchived, false)),
+      db.select({ cnt: sql<number>`count(*)::int` }).from(sales),
+      db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems),
+      db
+        .select({ cnt: sql<number>`count(*)::int` })
+        .from(quotes)
+        .where(eq(quotes.status, 'PENDING')),
+      db.select({ cnt: sql<number>`count(*)::int` }).from(quotes),
+    ]);
+    const totalQuantity = activeRows.reduce((sum, s) => sum + s.quantity, 0);
+    const outOfStockCount = activeRows.filter((s) => s.quantity <= 0).length;
+    const lowStockCount = activeRows.filter(
+      (s) => s.quantity > 0 && s.minStock > 0 && s.quantity <= s.minStock,
+    ).length;
+
+    res.json({
+      activeStocks: activeRows.length,
+      totalQuantity,
+      outOfStockCount,
+      lowStockCount,
+      pendingQuotesCount: pendingQuotesCnt[0]?.cnt ?? 0,
+      totalQuotesCount: totalQuotesCnt[0]?.cnt ?? 0,
+      salesCount: salesCnt[0]?.cnt ?? 0,
+      catalogCount: catCnt[0]?.cnt ?? 0,
+    });
+  } catch (err) {
+    handleApiError(res, err, 'Depo özeti alınamadı.');
+  }
+});
 
 app.get('/api/auth/session', async (req: Request, res: Response) => {
   const { user, error } = await resolveAuthUser(req);
@@ -2962,7 +3089,13 @@ function getStockStatusIcon(qty: number, minStock: number): string {
 }
 
 function normalizeBotStockCat(raw: string): string {
-  if (raw === 'zero' || raw === 'Mekatronik' || raw === 'Elektronik' || raw === 'Kontrolörler') {
+  if (
+    raw === 'zero' ||
+    raw === 'critical' ||
+    raw === 'Mekatronik' ||
+    raw === 'Elektronik' ||
+    raw === 'Kontrolörler'
+  ) {
     return raw;
   }
   return 'all';
@@ -2970,12 +3103,16 @@ function normalizeBotStockCat(raw: string): string {
 
 function getBotStockCatLabel(catKey: string): string {
   if (catKey === 'zero') return 'Stokta Bulunmayan';
+  if (catKey === 'critical') return 'Kritik Stok';
   if (catKey === 'all') return 'Tüm Stoklar';
   return catKey;
 }
 
 function filterStocksByBotCat(rows: BotStockRow[], catKey: string): BotStockRow[] {
   if (catKey === 'zero') return rows.filter((s) => s.quantity <= 0);
+  if (catKey === 'critical') {
+    return rows.filter((s) => s.quantity <= 0 || (s.minStock > 0 && s.quantity <= s.minStock));
+  }
   if (catKey === 'all') return rows;
   return rows.filter((s) => s.category === catKey);
 }
@@ -3112,28 +3249,63 @@ function buildStockCardPayload(
   };
 }
 
-async function sendTelegramWelcome(chatId: string, operator: OperatorName): Promise<void> {
+function normalizeTelegramInput(rawText: string): {
+  command: string;
+  args: string;
+  plainKey: string;
+} {
+  // Baştaki emojileri, görünmez boşlukları ve fazla boşlukları temizle
+  const cleaned = rawText
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const lowerTr = cleaned.toLocaleLowerCase('tr-TR');
+  const withoutSlash = lowerTr.startsWith('/') ? lowerTr.slice(1) : lowerTr;
+  const firstSpaceIdx = withoutSlash.indexOf(' ');
+  const rawToken = firstSpaceIdx === -1 ? withoutSlash : withoutSlash.slice(0, firstSpaceIdx);
+  const rawArgs = firstSpaceIdx === -1 ? '' : cleaned.slice(cleaned.indexOf(' ') + 1).trim();
+  // Telegram grup/özel komutlarda /menu@BotAdi biçimini destekle
+  const tokenNoMention = rawToken.split('@')[0] || rawToken;
+
+  const toAscii = (val: string) =>
+    val
+      .replace(/ı/g, 'i')
+      .replace(/İ/g, 'i')
+      .replace(/ş/g, 's')
+      .replace(/ğ/g, 'g')
+      .replace(/ü/g, 'u')
+      .replace(/ö/g, 'o')
+      .replace(/ç/g, 'c')
+      .trim();
+
+  return {
+    command: toAscii(tokenNoMention),
+    args: rawArgs,
+    plainKey: toAscii(withoutSlash.replace(/@\S+/, '').trim()),
+  };
+}
+
+async function sendTelegramWelcome(chatId: string): Promise<void> {
   const welcomeText = [
-    `👋 Merhaba ${operator}, Eliar & Elips Depo'ya hoş geldin!`,
-    '',
-    'Aşağıdaki alt çubuktan stokları, depo özetini, satışları ve teklifleri tek dokunuşla yönetebilirsin.',
-    'Teklif PDF, fotoğraf veya Excel dosyasını doğrudan sohbete göndererek otomatik okutabilirsin.',
+    "Eliar & Elips Depo Botu'na hoş geldin.",
+    'PDF, fotoğraf veya Excel teklif dosyalarını buraya göndererek otomatik stok eşleştirmesi yapabilirsin.',
+    'Hızlı işlemler için aşağıdaki alt menü çubuğunu kullanabilirsin.',
   ].join('\n');
 
-  await sendTelegramMessage(chatId, welcomeText, BOT_MAIN_KEYBOARD);
-
-  const miniAppMarkup = getMiniAppInlineMarkup('📱 Depo Uygulamasını Aç');
-  if (miniAppMarkup) {
-    await sendTelegramMessage(chatId, '⚡ Mobil paneli doğrudan açmak için:', miniAppMarkup);
-  }
+  await sendTelegramMessage(chatId, welcomeText, getBotMainKeyboard());
 }
 
 app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
   const expectedSecret = process.env['TELEGRAM_WEBHOOK_SECRET']?.trim();
   if (expectedSecret && req.header('x-telegram-bot-api-secret-token') !== expectedSecret) {
+    console.warn('Telegram webhook reddedildi: secret token uyuşmuyor.');
     res.status(401).json({ ok: false });
     return;
   }
+
+  let replyChatId = '';
+  let replyFromId = '';
 
   try {
     const update = req.body as {
@@ -3156,6 +3328,11 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
         data?: string;
       };
     };
+
+    replyChatId = String(
+      update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? '',
+    );
+    replyFromId = String(update.message?.from?.id ?? update.callback_query?.from?.id ?? replyChatId);
 
     // --- 1) Inline Buton İşlemleri (callback_query) ---
     if (update.callback_query?.id && update.callback_query.data) {
@@ -3563,46 +3740,93 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
       }
 
       const operator = resolveOperatorByTelegramId(fromId);
-      const lower = text.toLowerCase();
+      const { command, args, plainKey } = normalizeTelegramInput(text);
 
+      // 1) Karşılama & Alt Menü
       if (
-        lower === '/start' ||
-        lower === '/yardim' ||
-        lower === '/help' ||
-        lower === 'ana menü' ||
-        lower === 'menü'
+        plainKey === 'start' ||
+        plainKey === 'menu' ||
+        plainKey === 'ana menu' ||
+        plainKey === 'yardim' ||
+        plainKey === 'help'
       ) {
-        await sendTelegramWelcome(chatId, operator);
-      } else if (lower === '/iptal' || lower === 'iptal') {
+        await sendTelegramWelcome(chatId);
+      } else if (plainKey === 'iptal') {
         await sendTelegramMessage(
           chatId,
-          '✅ İşlem iptal edildi. Alt menüden devam edebilirsiniz.',
-          BOT_MAIN_KEYBOARD,
+          'İşlem iptal edildi. Alt menü çubuğundan devam edebilirsin.',
+          getBotMainKeyboard(),
         );
-      } else if (lower === '/ozet' || text === '📊 Özet') {
-        const activeRows = await db.select().from(stocks).where(eq(stocks.isArchived, false));
+      } else if (
+        plainKey === 'depo paneli' ||
+        plainKey === 'panel' ||
+        plainKey === 'uygulama' ||
+        plainKey === 'mini app'
+      ) {
+        const inline = getMiniAppInlineMarkup('Depo Panelini Aç');
+        if (inline) {
+          await sendTelegramMessage(
+            chatId,
+            'Depo Panelini açmak için aşağıdaki butona dokun:',
+            inline,
+          );
+        } else {
+          await sendTelegramMessage(
+            chatId,
+            'Mini App adresi (HTTPS APP_URL / WEBAPP_URL) sunucuda henüz tanımlanmamış.',
+            getBotMainKeyboard(),
+          );
+        }
+      } else if (
+        plainKey === 'ozet' ||
+        plainKey === 'depo ozeti' ||
+        command === 'ozet'
+      ) {
+        const [activeRows, salesCnt, catCnt, pendCnt] = await Promise.all([
+          db.select().from(stocks).where(eq(stocks.isArchived, false)),
+          db.select({ cnt: sql<number>`count(*)::int` }).from(sales),
+          db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems),
+          db
+            .select({ cnt: sql<number>`count(*)::int` })
+            .from(quotes)
+            .where(eq(quotes.status, 'PENDING')),
+        ]);
         const totalQty = activeRows.reduce((a, s) => a + s.quantity, 0);
-        const zero = activeRows.filter((s) => s.quantity === 0).length;
-        const [salesCnt] = await db.select({ cnt: sql<number>`count(*)::int` }).from(sales);
-        const [catCnt] = await db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems);
-        const [pendCnt] = await db
-          .select({ cnt: sql<number>`count(*)::int` })
-          .from(quotes)
-          .where(eq(quotes.status, 'PENDING'));
+        const zero = activeRows.filter((s) => s.quantity <= 0).length;
+        const low = activeRows.filter((s) => s.quantity > 0 && s.minStock > 0 && s.quantity <= s.minStock).length;
         await sendTelegramMessage(
           chatId,
           [
-            '📊 Canlı Depo Özeti',
-            `• Aktif Stok: ${activeRows.length}`,
-            `• Toplam Adet: ${totalQty}`,
-            `• Stokta Bulunmayan: ${zero}`,
-            `• Değerlendirmedeki Teklif: ${pendCnt?.cnt ?? 0}`,
-            `• Toplam Satış Kaydı: ${salesCnt?.cnt ?? 0}`,
-            `• Katalog Ürünü: ${catCnt?.cnt ?? 0}`,
+            'Canlı Depo Özeti',
+            `• Aktif Stok: ${activeRows.length}  |  Toplam Adet: ${totalQty}`,
+            `• Stokta Yok: ${zero}  |  Alt Sınırda: ${low}`,
+            `• Bekleyen Teklif: ${pendCnt[0]?.cnt ?? 0}`,
+            `• Toplam Satış: ${salesCnt[0]?.cnt ?? 0}  |  Katalog: ${catCnt[0]?.cnt ?? 0}`,
           ].join('\n'),
-          getMiniAppInlineMarkup('📱 Depo Uygulamasını Aç'),
+          getMiniAppInlineMarkup('Depo Panelini Aç'),
         );
-      } else if (lower === '/stok' || text === '📦 Stoklar') {
+      } else if (
+        plainKey === 'kritik stok' ||
+        plainKey === 'kritik' ||
+        plainKey === 'stokta yok' ||
+        plainKey === 'yok'
+      ) {
+        const activeRows = await db
+          .select()
+          .from(stocks)
+          .where(eq(stocks.isArchived, false))
+          .orderBy(stocks.quantity, stocks.name);
+        if (activeRows.length === 0) {
+          await sendTelegramMessage(
+            chatId,
+            'Depoda henüz kayıtlı stok bulunmuyor. İlk stoklarınızı Depo Paneli üzerinden Excel ile yükleyebilirsiniz.',
+            getMiniAppInlineMarkup('Depo Panelini Aç'),
+          );
+        } else {
+          const payload = buildStockCategoryPagePayload(activeRows, 'critical', 0);
+          await sendTelegramMessage(chatId, payload.text, payload.replyMarkup);
+        }
+      } else if ((plainKey === 'stok' || plainKey === 'stoklar') && !args) {
         const activeRows = await db
           .select()
           .from(stocks)
@@ -3610,8 +3834,8 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           .orderBy(stocks.quantity, stocks.name);
         const payload = buildStockOverviewPayload(activeRows);
         await sendTelegramMessage(chatId, payload.text, payload.replyMarkup);
-      } else if (lower.startsWith('/stok ')) {
-        const q = text.slice(6).trim();
+      } else if ((command === 'stok' || command === 'stoklar') && args) {
+        const q = args;
         const found = await db
           .select()
           .from(stocks)
@@ -3630,8 +3854,8 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             await sendTelegramMessage(chatId, card.text, card.replyMarkup);
           }
         }
-      } else if (lower.startsWith('/duzenle ')) {
-        const parts = text.slice(9).trim().split(/\s+/);
+      } else if (command === 'duzenle' && args) {
+        const parts = args.split(/\s+/);
         const codeArg = (parts[0] || '').toUpperCase();
         const newQty = Number(parts[1]);
         if (!codeArg || !Number.isInteger(newQty) || newQty < 0) {
@@ -3669,8 +3893,8 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower.startsWith('/ekle ')) {
-        const parts = text.slice(6).trim().split(/\s+/);
+      } else if (command === 'ekle' && args) {
+        const parts = args.split(/\s+/);
         const codeArg = (parts[0] || '').toUpperCase();
         const addQty = Number(parts[1]);
         if (!codeArg || !Number.isInteger(addQty) || addQty < 1) {
@@ -3709,9 +3933,8 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower.startsWith('/dus ')) {
-        const raw = text.slice(5).trim();
-        const match = raw.match(/^(\S+)\s+(\d+)\s+(.+)$/);
+      } else if (command === 'dus' && args) {
+        const match = args.match(/^(\S+)\s+(\d+)\s+(.+)$/);
         if (!match) {
           await sendTelegramMessage(chatId, 'Kullanım: /dus <KOD> <ADET> <TESİS>');
         } else {
@@ -3777,27 +4000,24 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           } else {
             await dispatchNotification({
               eventType: 'SALE',
-              title: '📤 Parça Satıldı/Düşüldü (Telegram)',
+              title: 'Parça Satıldı / Düşüldü (Telegram)',
               body: `Tesis: ${facility}\n• [${result.code}] ${result.name} × ${qty} ${result.unit}\nKalan: ${result.next} · Sorumlu: ${operator}`,
               target: 'BOTH',
             });
           }
         }
-      } else if (lower === '/katalog' || text === '📘 Katalog') {
+      } else if (command === 'katalog' && !args) {
         const [catCnt] = await db.select({ cnt: sql<number>`count(*)::int` }).from(catalogItems);
         await sendTelegramMessage(
           chatId,
           [
-            `📘 Katalog Arama (${catCnt?.cnt ?? 0} ürün kayıtlı)`,
-            '',
-            'Parça kodu veya ismi yazarak arayabilirsiniz:',
-            '• /katalog 91661',
-            '• /katalog pompa',
+            `Katalog Arama (${catCnt?.cnt ?? 0} ürün kayıtlı)`,
+            'Parça kodu veya ismi yazarak arayabilirsin (örn: /katalog 91661).',
           ].join('\n'),
-          getMiniAppInlineMarkup('📱 Katalogda Ara (Uygulama)'),
+          getMiniAppInlineMarkup('Katalogda Ara'),
         );
-      } else if (lower.startsWith('/katalog ')) {
-        const q = text.slice(9).trim();
+      } else if (command === 'katalog' && args) {
+        const q = args;
         const found = await db
           .select()
           .from(catalogItems)
@@ -3815,7 +4035,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           for (const c of found) {
             await sendTelegramMessage(
               chatId,
-              `📘 [${c.code}] ${c.name}\n${c.category}${c.pageRef ? ` · ${c.pageRef}` : ''}${c.schemaRef ? ` · ${c.schemaRef}` : ''}`,
+              `[${c.code}] ${c.name}\n${c.category}${c.pageRef ? ` · ${c.pageRef}` : ''}${c.schemaRef ? ` · ${c.schemaRef}` : ''}`,
               {
                 inline_keyboard: [
                   [{ text: '➕ Depoya Ekle (1 Adet)', callback_data: `cat_add:${c.id}` }],
@@ -3824,7 +4044,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower === '/satislar' || text === '🧾 Satışlar') {
+      } else if (command === 'satislar' || command === 'satis') {
         const recent = await db
           .select()
           .from(sales)
@@ -3843,9 +4063,9 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             const namePart = i.stockName ? ` ${i.stockName}` : '';
             return `• ${s?.saleDate} | ${s?.customerName}\n  [${i.stockCode}]${namePart} × ${i.quantity} ${i.unit}`;
           });
-          await sendTelegramMessage(chatId, `🧾 Son Satışlar:\n\n${lines.join('\n')}`);
+          await sendTelegramMessage(chatId, `Son Satışlar:\n\n${lines.join('\n')}`);
         }
-      } else if (lower === '/gorevler') {
+      } else if (command === 'gorevler') {
         const active = await db
           .select()
           .from(workOrders)
@@ -3858,7 +4078,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
           for (const w of active) {
             await sendTelegramMessage(
               chatId,
-              `⚡ ${w.title}\nTesis: ${w.customerName} · Durum: ${w.status}\nAtanan: ${w.assignee} · Öncelik: ${w.priority}`,
+              `${w.title}\nTesis: ${w.customerName} · Durum: ${w.status}\nAtanan: ${w.assignee} · Öncelik: ${w.priority}`,
               {
                 inline_keyboard: [
                   [
@@ -3871,10 +4091,18 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower.startsWith('/bekleyenler') || text === '🟡 Bekleyenler') {
+      } else if (
+        command === 'bekleyenler' ||
+        command === 'bekleyen' ||
+        plainKey === 'bekleyen teklifler'
+      ) {
         const pending = await loadQuotesWithItems('PENDING');
         if (pending.length === 0) {
-          await sendTelegramMessage(chatId, 'Değerlendirmede bekleyen teklif bulunmuyor.');
+          await sendTelegramMessage(
+            chatId,
+            'Değerlendirmede bekleyen teklif bulunmuyor.',
+            getBotMainKeyboard(),
+          );
         } else {
           for (const q of pending.slice(0, 6)) {
             const totalQty = q.items.reduce((sum, i) => sum + i.quantity, 0);
@@ -3884,7 +4112,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
               .join('\n');
             await sendTelegramMessage(
               chatId,
-              `🟡 ${q.referenceNo || 'REF YOK'} — ${q.customerName}\nTarih: ${q.documentDate} · ${totalQty} Adet${q.evaluationNote ? `\nNot: ${q.evaluationNote}` : ''}\n${preview}`,
+              `${q.referenceNo || 'REF YOK'} — ${q.customerName}\nTarih: ${q.documentDate} · ${totalQty} Adet${q.evaluationNote ? `\nNot: ${q.evaluationNote}` : ''}\n${preview}`,
               {
                 inline_keyboard: [
                   [{ text: '✅ Kabul Edildi (Stoktan Düş)', callback_data: `qt_approve:${q.id}` }],
@@ -3894,7 +4122,7 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             );
           }
         }
-      } else if (lower === '/arsiv' || text === '🗂 Arşiv') {
+      } else if (command === 'arsiv') {
         const all = await loadQuotesWithItems();
         const archived = all.filter((q) => q.status === 'APPROVED' || q.status === 'REJECTED').slice(0, 10);
         if (archived.length === 0) {
@@ -3905,10 +4133,10 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
             const badge = q.status === 'APPROVED' ? '✅ Kabul' : '❌ Red';
             return `${badge} | ${q.referenceNo || 'REF YOK'} — ${q.customerName} (${totalQty} Adet)`;
           });
-          await sendTelegramMessage(chatId, `🗂 Teklif Arşivi (Son ${archived.length}):\n${lines.join('\n')}`);
+          await sendTelegramMessage(chatId, `Teklif Arşivi (Son ${archived.length}):\n${lines.join('\n')}`);
         }
-      } else if (lower.startsWith('/ref ')) {
-        const refQuery = text.slice(5).trim();
+      } else if (command === 'ref' && args) {
+        const refQuery = args;
         const all = await loadQuotesWithItems();
         const found = all.filter((q) =>
           q.referenceNo.toLowerCase().includes(refQuery.toLowerCase()),
@@ -3929,10 +4157,10 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
                 }`,
             )
             .join('\n');
-          await sendTelegramMessage(chatId, `📑 Referans Arama Sonucu:\n${lines}`);
+          await sendTelegramMessage(chatId, `Referans Arama Sonucu:\n${lines}`);
         }
-      } else if (lower.startsWith('/gecmis ')) {
-        const customerQuery = text.slice(8).trim();
+      } else if (command === 'gecmis' && args) {
+        const customerQuery = args;
         const matchedSales = await db
           .select()
           .from(sales)
@@ -3954,14 +4182,32 @@ app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
               return `• ${s?.saleDate} | [${i.stockCode}] ${i.stockName} × ${i.quantity} ${i.unit}`;
             })
             .join('\n');
-          await sendTelegramMessage(chatId, `🏭 ${customerQuery} — Tesise Satılan Parçalar:\n${lines}`);
+          await sendTelegramMessage(chatId, `${customerQuery} — Tesise Satılan Parçalar:\n${lines}`);
         }
+      } else {
+        // Bilinmeyen/desteklenmeyen metinlerde sessiz kalma; alt menüyü hatırlat
+        await sendTelegramMessage(
+          chatId,
+          'Bu komutu anlayamadım. Alt menüden "Depo Paneli", "Özet", "Kritik Stok" veya "Bekleyenler" seçebilir ya da teklif dosyası gönderebilirsin.',
+          getBotMainKeyboard(),
+        );
       }
     }
 
     res.json({ ok: true });
   } catch (err) {
-    console.error('Telegram webhook hatası:', err);
+    const pgCode = extractPgErrorCode(err);
+    console.error(
+      `[Telegram Webhook Hatası] chat_id=${replyChatId || 'yok'} from_id=${replyFromId || 'yok'} pgCode=${pgCode ?? 'yok'}:`,
+      err,
+    );
+    if (replyChatId) {
+      await sendTelegramMessage(
+        replyChatId,
+        '⚠️ İşlem sırasında sunucu/veritabanı hatası oluştu. Lütfen biraz sonra tekrar deneyin.',
+        getBotMainKeyboard(),
+      );
+    }
     res.json({ ok: true });
   }
 });

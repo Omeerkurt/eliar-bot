@@ -55,16 +55,6 @@ export function resolveOperatorByTelegramId(telegramId: string): 'Ömer' | 'Kami
   return 'Ömer';
 }
 
-export const BOT_MAIN_KEYBOARD = {
-  keyboard: [
-    [{ text: '📦 Stoklar' }, { text: '📊 Özet' }],
-    [{ text: '🟡 Bekleyenler' }, { text: '🗂 Arşiv' }],
-    [{ text: '🧾 Satışlar' }, { text: '📘 Katalog' }],
-  ],
-  resize_keyboard: true,
-  is_persistent: true,
-};
-
 function normalizeHttpsUrl(raw: string | undefined): string | null {
   const trimmed = raw?.trim().replace(/\/+$/, '');
   if (!trimmed || !trimmed.startsWith('https://')) return null;
@@ -92,7 +82,27 @@ export function getMiniAppUrl(): string | null {
   return renderUrl || appUrl || webAppUrl || null;
 }
 
-export function getMiniAppInlineMarkup(label = '📱 Depo Uygulamasını Aç'): Record<string, unknown> | undefined {
+/**
+ * Sabit alt çubuk menüsü (Reply Keyboard).
+ * Mini App'i otomatik açmaz; yalnızca kullanıcı "Depo Paneli" butonuna bastığında açılır.
+ */
+export function getBotMainKeyboard(): Record<string, unknown> {
+  const miniAppUrl = getMiniAppUrl();
+  const panelButton = miniAppUrl
+    ? { text: 'Depo Paneli', web_app: { url: miniAppUrl } }
+    : { text: 'Depo Paneli' };
+
+  return {
+    keyboard: [
+      [panelButton, { text: 'Özet' }],
+      [{ text: 'Kritik Stok' }, { text: 'Bekleyenler' }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
+
+export function getMiniAppInlineMarkup(label = 'Depo Panelini Aç'): Record<string, unknown> | undefined {
   const url = getMiniAppUrl();
   if (!url) return undefined;
   return {
@@ -102,20 +112,31 @@ export function getMiniAppInlineMarkup(label = '📱 Depo Uygulamasını Aç'): 
 
 export async function syncTelegramBotUi(): Promise<void> {
   const token = getBotToken();
-  if (!token) return;
+  if (!token) {
+    console.warn('Telegram UI senkronizasyonu atlandı: TELEGRAM_BOT_TOKEN tanımlı değil.');
+    return;
+  }
 
   try {
-    await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+    const cmdRes = await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         commands: [
-          { command: 'start', description: 'Ana menü ve alt çubuk' },
-          { command: 'stok', description: 'Stokları görüntüle' },
-          { command: 'ozet', description: 'Depo özeti' },
+          { command: 'start', description: 'Karşılama ve alt çubuk menü' },
+          { command: 'menu', description: 'Alt menüyü göster' },
+          { command: 'ozet', description: 'Canlı depo ve teklif özeti' },
+          { command: 'stok', description: 'Stokları ve kritik listeyi gör' },
+          { command: 'bekleyenler', description: 'Bekleyen teklifleri gör' },
         ],
       }),
     });
+    if (!cmdRes.ok) {
+      const body = await cmdRes.text().catch(() => '');
+      console.warn('Telegram setMyCommands başarısız:', cmdRes.status, body);
+    } else {
+      console.log('Telegram bot komutları güncellendi (/start, /menu, /ozet, /stok, /bekleyenler).');
+    }
   } catch (err) {
     console.error('Telegram komut listesi güncellenemedi:', err);
   }
@@ -129,7 +150,7 @@ export async function syncTelegramBotUi(): Promise<void> {
         body: JSON.stringify({
           menu_button: {
             type: 'web_app',
-            text: 'Depo',
+            text: 'Depo Paneli',
             web_app: { url: miniAppUrl },
           },
         }),
@@ -143,6 +164,8 @@ export async function syncTelegramBotUi(): Promise<void> {
     } catch (err) {
       console.error('Telegram menü butonu güncellenemedi:', err);
     }
+  } else {
+    console.warn('Uyarı: Geçerli HTTPS APP_URL / WEBAPP_URL / RENDER_EXTERNAL_URL bulunamadı; web_app menü butonu ayarlanmadı.');
   }
 }
 
@@ -158,8 +181,8 @@ export async function answerCallbackQuery(callbackQueryId: string, text?: string
         ...(text ? { text, show_alert: false } : {}),
       }),
     });
-  } catch {
-    // Sessizce yok say
+  } catch (err) {
+    console.error('answerCallbackQuery hatası:', err);
   }
 }
 
@@ -169,7 +192,10 @@ export async function sendTelegramMessage(
   replyMarkup?: Record<string, unknown>,
 ): Promise<boolean> {
   const token = getBotToken();
-  if (!token || !chatId) return false;
+  if (!token || !chatId) {
+    console.warn(`Telegram mesaj gönderilemedi (token veya chatId eksik): chat_id=${chatId}`);
+    return false;
+  }
 
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -182,9 +208,14 @@ export async function sendTelegramMessage(
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     });
-    return res.ok;
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.error(`Telegram sendMessage başarısız (chat_id=${chatId}, status=${res.status}):`, errBody);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('Telegram mesaj gönderim hatası:', err);
+    console.error(`Telegram mesaj gönderim hatası (chat_id=${chatId}):`, err);
     return false;
   }
 }
